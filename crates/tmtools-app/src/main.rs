@@ -28,6 +28,9 @@ struct TmtoolsApp {
     /// Files picked or dropped in the browser, which reads them asynchronously
     #[cfg(target_arch = "wasm32")]
     opened: (std::sync::mpsc::Sender<OpenedFile>, std::sync::mpsc::Receiver<OpenedFile>),
+    /// The asset export hosted next to the page, once the browser has found and read it
+    #[cfg(target_arch = "wasm32")]
+    hosted_assets: std::sync::mpsc::Receiver<Result<tmassets::AssetStore, String>>,
 }
 
 /// A file the browser has read: its name and contents
@@ -55,6 +58,17 @@ impl eframe::App for TmtoolsApp {
         #[cfg(target_arch = "wasm32")]
         while let Ok((name, bytes)) = self.opened.1.try_recv() {
             self.session.load_bytes(name, bytes, None);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Ok(hosted) = self.hosted_assets.try_recv() {
+            match hosted {
+                Ok(store) => {
+                    let environments = store.collections().map_or(0, |c| c.len());
+                    self.session.status = Some(format!("Game assets: {environments} environments from this site"));
+                    self.session.assets = Some(std::sync::Arc::new(store));
+                }
+                Err(e) => self.session.status = Some(format!("This site's game assets couldn't be read: {e}")),
+            }
         }
         self.handle_dropped_files(&ctx);
         self.handle_keys(&ctx);
@@ -110,8 +124,8 @@ impl eframe::App for TmtoolsApp {
         if self.screenshot.is_some() {
             return;
         }
-        if let Some(store) = &self.session.assets {
-            storage.set_string(ASSETS_KEY, store.root().display().to_string());
+        if let Some(root) = self.session.assets.as_ref().and_then(|store| store.root()) {
+            storage.set_string(ASSETS_KEY, root.display().to_string());
         }
         let mut saved = self.session.save();
         saved.active_tab = self.active;
@@ -324,7 +338,7 @@ fn assets_panel(ui: &mut egui::Ui, session: &mut Session) {
     section(ui, "Game assets");
     match &session.assets {
         Some(store) => {
-            ui.label(egui::RichText::new(store.root().display().to_string()).small().weak());
+            ui.label(egui::RichText::new(store.root().map(|r| r.display().to_string()).unwrap_or_default()).small().weak());
         }
         None => {
             ui.label(egui::RichText::new("Not set. Choose a gbx-tools-3d asset export to draw maps with real meshes and textures.").small().weak());
@@ -507,6 +521,8 @@ fn create_app(cc: &eframe::CreationContext, args: Args) -> TmtoolsApp {
         library: library::LibraryWindow::default(),
         #[cfg(target_arch = "wasm32")]
         opened: std::sync::mpsc::channel(),
+        #[cfg(target_arch = "wasm32")]
+        hosted_assets: find_hosted_assets(&cc.egui_ctx),
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -532,6 +548,20 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native("tmtools", options, Box::new(|cc| Ok(Box::new(create_app(cc, parse_args())))))
+}
+
+/// Looks for an asset export under api/ next to the page; it arrives through the receiver when there is one
+#[cfg(target_arch = "wasm32")]
+fn find_hosted_assets(ctx: &egui::Context) -> std::sync::mpsc::Receiver<Result<tmassets::AssetStore, String>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Some(hosted) = tmassets::AssetStore::open_hosted().await.transpose() {
+            let _ = sender.send(hosted);
+            ctx.request_repaint();
+        }
+    });
+    receiver
 }
 
 /// In the browser: draws into the page's canvas with id "tmtools"

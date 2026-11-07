@@ -139,11 +139,23 @@ Trunk 0.22 rejects `NO_COLOR=1` in the environment; run it as
 `NO_COLOR=true trunk build --release` if your shell sets that.
 
 Open replays with **Open...** or by dropping them on the page; they are read
-in the browser and never uploaded. Every tab works, with these differences
-from the desktop app for now:
+in the browser and never uploaded.
 
-- There are no game assets yet, so the Replay Viewer draws its untextured
-  view and the Map Editor can't place blocks.
+To draw maps with game assets, host the asset export's `api` folder next to
+the page, as `dist/api`. The page looks for it when it starts and shows
+"Game assets: ... from this site" when it finds one. A map fetches only the
+meshes and textures it uses. For local testing, link the export in and serve
+`dist` with any static server that answers missing files with a 404 (Trunk's
+dev server answers them with the page instead):
+
+```bash
+ln -s "$TMTOOLS_ASSETS_DIR" dist/api   # the export's api folder
+uv run python -m http.server 8080 -d dist
+```
+
+Every tab works, with these differences from the desktop app for now:
+
+- The page pauses for a moment while a map's meshes and textures are decoded.
 - The replay library, exports from the Run Report, map saving, and the map
   generator's replay folder are desktop only.
 - Opened files aren't remembered between visits; tabs and settings are.

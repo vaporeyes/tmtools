@@ -21,7 +21,7 @@ fn every_mesh_and_texture_decodes() {
     let store = AssetStore::open(&dir).unwrap();
 
     let mut meshes = 0;
-    for entry in std::fs::read_dir(store.root().join("mesh")).unwrap() {
+    for entry in std::fs::read_dir(store.root().unwrap().join("mesh")).unwrap() {
         let path = entry.unwrap().path();
         let solid = decode_solid(&std::fs::read(&path).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         for part in mesh_parts(&solid.root) {
@@ -32,7 +32,7 @@ fn every_mesh_and_texture_decodes() {
     }
 
     let mut textures = 0;
-    for entry in std::fs::read_dir(store.root().join("texture")).unwrap() {
+    for entry in std::fs::read_dir(store.root().unwrap().join("texture")).unwrap() {
         let path = entry.unwrap().path();
         let t = decode_webp(&std::fs::read(&path).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(t.rgba.len(), (t.width * t.height * 4) as usize);

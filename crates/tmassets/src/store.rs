@@ -1,5 +1,5 @@
-// ABOUTME: An asset export on disk, laid out as the web viewer's API (api/collections/TMF, api/mesh/{id}, ...), with
-// ABOUTME: typed JSON data and caches of decoded meshes and textures. Safe to share between threads.
+// ABOUTME: An asset export, on disk or fetched from a web server, laid out as the web viewer's API (api/collections/TMF,
+// ABOUTME: api/mesh/{id}, ...), with typed JSON data and caches of decoded meshes and textures. Safe to share between threads.
 
 use crate::hash::{asset_id, block_mesh_key, decoration_mesh_key, texture_key, vehicle_mesh_key};
 use crate::material::MaterialRecord;
@@ -9,7 +9,7 @@ use crate::{AssetError, Result};
 use glam::{Mat4, Vec4};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -143,8 +143,17 @@ pub struct Vehicle {
 
 type Cache<T> = Mutex<HashMap<String, Option<Arc<T>>>>;
 
+/// Where the export's files come from
+enum Source {
+    /// The api/ folder of an export on disk
+    Folder(PathBuf),
+    /// Files fetched from a web server by API path, None when the server doesn't have one, plus the paths reads
+    /// asked for that haven't been fetched yet
+    Fetched { files: Mutex<HashMap<String, Option<Vec<u8>>>>, wanted: Mutex<BTreeSet<String>> },
+}
+
 pub struct AssetStore {
-    api: PathBuf,
+    source: Source,
     json: Mutex<HashMap<String, Arc<dyn std::any::Any + Send + Sync>>>,
     meshes: Cache<Solid>,
     textures: Cache<Texture>,
@@ -158,19 +167,69 @@ impl AssetStore {
         if !marker.is_file() {
             return Err(AssetError::Format(format!("{} isn't an asset export: {} is missing", dir.display(), marker.display())));
         }
-        Ok(Self { api, json: Mutex::default(), meshes: Mutex::default(), textures: Mutex::default() })
+        Ok(Self::with_source(Source::Folder(api)))
     }
 
-    pub fn root(&self) -> &Path {
-        &self.api
+    /// An export whose files are fetched from a web server: reads of files not added yet fail with
+    /// AssetError::NotFetched and are listed by take_wanted, so the caller can fetch them and read again
+    pub fn fetched() -> Self {
+        Self::with_source(Source::Fetched { files: Mutex::default(), wanted: Mutex::default() })
+    }
+
+    fn with_source(source: Source) -> Self {
+        Self { source, json: Mutex::default(), meshes: Mutex::default(), textures: Mutex::default() }
+    }
+
+    /// The export's api/ folder; None for an export fetched from a web server
+    pub fn root(&self) -> Option<&Path> {
+        match &self.source {
+            Source::Folder(api) => Some(api),
+            Source::Fetched { .. } => None,
+        }
+    }
+
+    /// Adds a fetched file by its API path, such as mesh/{id}; None records that the server doesn't have it
+    pub fn add_file(&self, relative: String, bytes: Option<Vec<u8>>) {
+        if let Source::Fetched { files, wanted } = &self.source {
+            wanted.lock().expect("wanted lock").remove(&relative);
+            files.lock().expect("files lock").insert(relative, bytes);
+        }
+    }
+
+    /// The API paths reads asked for that haven't been fetched, clearing the list; always empty for a folder
+    pub fn take_wanted(&self) -> Vec<String> {
+        match &self.source {
+            Source::Folder(_) => Vec::new(),
+            Source::Fetched { wanted, .. } => std::mem::take(&mut *wanted.lock().expect("wanted lock")).into_iter().collect(),
+        }
+    }
+
+    /// Whether reads are waiting on files that haven't been fetched
+    pub fn is_waiting(&self) -> bool {
+        match &self.source {
+            Source::Folder(_) => false,
+            Source::Fetched { wanted, .. } => !wanted.lock().expect("wanted lock").is_empty(),
+        }
     }
 
     fn read(&self, relative: &str) -> Result<Option<Vec<u8>>> {
-        let path = self.api.join(relative);
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(source) => Err(AssetError::Io { path: path.display().to_string(), source }),
+        match &self.source {
+            Source::Folder(api) => {
+                let path = api.join(relative);
+                match std::fs::read(&path) {
+                    Ok(bytes) => Ok(Some(bytes)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(source) => Err(AssetError::Io { path: path.display().to_string(), source }),
+                }
+            }
+            // A file not fetched yet is an error rather than None, so the caches above don't record it as absent
+            Source::Fetched { files, wanted } => match files.lock().expect("files lock").get(relative) {
+                Some(bytes) => Ok(bytes.clone()),
+                None => {
+                    wanted.lock().expect("wanted lock").insert(relative.to_owned());
+                    Err(AssetError::NotFetched(relative.to_owned()))
+                }
+            },
         }
     }
 
@@ -274,5 +333,29 @@ mod tests {
     #[test]
     fn refuses_folders_that_arent_exports() {
         assert!(AssetStore::open(Path::new("/nonexistent")).is_err());
+    }
+
+    #[test]
+    fn fetched_stores_ask_for_files_until_they_are_added() {
+        let store = AssetStore::fetched();
+        assert!(matches!(store.vehicles(), Err(AssetError::NotFetched(_))));
+        assert!(store.is_waiting());
+        assert_eq!(store.take_wanted(), [format!("vehicles/{GAME}")]);
+        assert!(!store.is_waiting());
+
+        let json = r#"[{ "name": "StadiumCar", "cameraFov": 70, "cameraFar": 5, "cameraUp": 1.5, "cameraLookAtFactor": 0.5 }]"#;
+        store.add_file(format!("vehicles/{GAME}"), Some(json.into()));
+        assert_eq!(store.vehicles().unwrap()[0].name, "StadiumCar");
+    }
+
+    #[test]
+    fn fetched_stores_remember_only_files_the_server_lacks_as_absent() {
+        let store = AssetStore::fetched();
+        assert!(store.vehicle_mesh("StadiumCar").is_err());
+        let wanted = store.take_wanted();
+        assert_eq!(wanted.len(), 1);
+        store.add_file(wanted[0].clone(), None);
+        assert!(store.vehicle_mesh("StadiumCar").unwrap().is_none());
+        assert!(!store.is_waiting());
     }
 }

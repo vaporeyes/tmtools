@@ -2576,6 +2576,7 @@ dependencies = [
  "tmreplay",
  "tmscene",
  "tmtools-core",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -3108,10 +3109,14 @@ dependencies = [
  "flate2",
  "glam",
  "image-webp",
+ "js-sys",
  "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -3168,6 +3173,7 @@ dependencies = [
  "serde",
  "serde_json",
  "telemetry",
+ "tmassets",
  "tmreplay",
  "tmtools-core",
  "trajmap",
