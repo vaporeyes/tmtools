@@ -87,7 +87,7 @@ fn kind_color(kind: Kind) -> Color32 {
 
 /// A seed for fresh UIDs
 fn seed() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
 }
 
 /// A map from a map file or a replay's embedded map
@@ -104,6 +104,7 @@ fn open_bytes(bytes: &[u8], source: String) -> Result<Doc, String> {
 }
 
 /// A file name for a map name: formatting codes stripped and characters Windows forbids removed
+#[cfg(not(target_arch = "wasm32"))]
 fn file_name(name: &str) -> String {
     let plain: String = tmreplay::strip_formatting(name).chars().filter(|c| !r#"<>:"/\|?*"#.contains(*c)).collect();
     let plain = plain.trim();
@@ -117,6 +118,7 @@ impl MapEditModule {
         ui.horizontal(|ui| {
             let folder = self.generate_folder.as_ref().map_or("choose a replay folder".to_owned(), |f| f.display().to_string());
             ui.label(egui::RichText::new(folder).small());
+            #[cfg(not(target_arch = "wasm32"))]
             if ui.button("Folder...").clicked() {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     self.generate_folder = Some(folder);
@@ -216,6 +218,7 @@ impl MapEditModule {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, session: &Session) {
         tmtools_core::toolbar(ui, |ui| {
+            #[cfg(not(target_arch = "wasm32"))]
             if ui.button("Open map...").on_hover_text("Open a .Challenge.Gbx map, or a replay to edit its map").clicked() {
                 if let Some(path) = rfd::FileDialog::new().add_filter("Gbx", &["gbx", "Gbx", "GBX"]).pick_file() {
                     match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| open_bytes(&b, path.display().to_string())) {
@@ -280,6 +283,7 @@ impl MapEditModule {
         });
         let s = doc.blocks().size;
         ui.label(egui::RichText::new(format!("{}  {}x{}x{}  {} blocks", doc.collection, s[0], s[1], s[2], doc.blocks().blocks.len())).small().weak());
+        #[cfg(not(target_arch = "wasm32"))]
         if ui.button("Save as...").clicked() {
             let dialog = rfd::FileDialog::new().add_filter("TMF map", &["Gbx"]).set_file_name(file_name(&doc.name));
             if let Some(path) = dialog.save_file() {

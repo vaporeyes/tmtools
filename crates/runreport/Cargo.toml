@@ -10,4 +10,7 @@ license.workspace = true
 tmtools-core = { path = "../tmtools-core" }
 tmreplay = { path = "../tmreplay" }
 egui.workspace = true
+
+# Native file dialogs; the browser build has none yet
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd.workspace = true

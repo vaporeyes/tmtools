@@ -172,7 +172,14 @@ impl RunReportModule {
     }
 }
 
+/// The browser build has no way to save files yet
+#[cfg(target_arch = "wasm32")]
+fn save(_: &Session, _: usize, _: Export) -> String {
+    "Exports can't be saved from the browser yet.".into()
+}
+
 /// Asks where to save, writes the export, and says what happened
+#[cfg(not(target_arch = "wasm32"))]
 fn save(session: &Session, focus: usize, kind: Export) -> String {
     let ghost = session.ghost(focus);
     let map = session.replay(focus).map.name.as_deref().unwrap_or("map");

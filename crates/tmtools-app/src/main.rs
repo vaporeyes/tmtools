@@ -1,8 +1,10 @@
-// ABOUTME: tmtools application shell: an eframe window with a module tab bar, the loaded files and runs, and the
-// ABOUTME: playback bar every module shares. Register additional modules by pushing them into the registry in main.
+// ABOUTME: tmtools application shell: an eframe window (or browser canvas) with a module tab bar, the loaded files and
+// ABOUTME: runs, and the playback bar every module shares. Register additional modules in the registry in create_app.
 
 mod fonts;
+#[cfg(not(target_arch = "wasm32"))]
 mod library;
+#[cfg(not(target_arch = "wasm32"))]
 mod screenshot;
 
 use eframe::egui;
@@ -19,8 +21,24 @@ struct TmtoolsApp {
     modules: Vec<Box<dyn Module>>,
     active: usize,
     session: Session,
+    #[cfg(not(target_arch = "wasm32"))]
     screenshot: Option<screenshot::Screenshot>,
+    #[cfg(not(target_arch = "wasm32"))]
     library: library::LibraryWindow,
+    /// Files picked or dropped in the browser, which reads them asynchronously
+    #[cfg(target_arch = "wasm32")]
+    opened: (std::sync::mpsc::Sender<OpenedFile>, std::sync::mpsc::Receiver<OpenedFile>),
+}
+
+/// A file the browser has read: its name and contents
+#[cfg(target_arch = "wasm32")]
+type OpenedFile = (String, Vec<u8>);
+
+/// What the file list asks the shell for
+enum Request {
+    Open,
+    #[cfg(not(target_arch = "wasm32"))]
+    Library,
 }
 
 impl eframe::App for TmtoolsApp {
@@ -33,6 +51,10 @@ impl eframe::App for TmtoolsApp {
         }
         if self.session.poll_loads() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        #[cfg(target_arch = "wasm32")]
+        while let Ok((name, bytes)) = self.opened.1.try_recv() {
+            self.session.load_bytes(name, bytes, None);
         }
         self.handle_dropped_files(&ctx);
         self.handle_keys(&ctx);
@@ -55,12 +77,19 @@ impl eframe::App for TmtoolsApp {
             .show(ui, |ui| playback_bar(ui, &mut self.session));
 
         egui::Panel::left("tmtools-runs").default_size(270.0).resizable(true).show(ui, |ui| {
+            #[cfg(not(target_arch = "wasm32"))]
             egui::Panel::bottom("tmtools-assets").show(ui, |ui| assets_panel(ui, &mut self.session));
-            if runs_panel(ui, &mut self.session) {
-                self.library.open = true;
-                self.library.refresh();
+            match runs_panel(ui, &mut self.session) {
+                Some(Request::Open) => self.open_files(&ctx),
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(Request::Library) => {
+                    self.library.open = true;
+                    self.library.refresh();
+                }
+                None => {}
             }
         });
+        #[cfg(not(target_arch = "wasm32"))]
         self.library.ui(&ctx, &mut self.session);
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -69,6 +98,7 @@ impl eframe::App for TmtoolsApp {
             }
         });
 
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(shot) = &mut self.screenshot {
             shot.update(&ctx);
         }
@@ -76,6 +106,7 @@ impl eframe::App for TmtoolsApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         // Scripted screenshot runs must not replace the session someone was working in
+        #[cfg(not(target_arch = "wasm32"))]
         if self.screenshot.is_some() {
             return;
         }
@@ -85,6 +116,7 @@ impl eframe::App for TmtoolsApp {
         let mut saved = self.session.save();
         saved.active_tab = self.active;
         // The user and password stay in memory for this run only; the saved session is plain text
+        #[cfg(not(target_arch = "wasm32"))]
         saved.settings.insert("shell.library_url".into(), library::split_credentials(&self.library.url).0);
         for m in &self.modules {
             m.save_settings(&mut saved.settings);
@@ -94,16 +126,81 @@ impl eframe::App for TmtoolsApp {
 }
 
 impl TmtoolsApp {
+    #[cfg(not(target_arch = "wasm32"))]
     fn open_assets(&mut self, dir: &std::path::Path) {
         if let Err(e) = self.session.open_assets(dir) {
             self.session.status = Some(e);
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_files(&mut self, _ctx: &egui::Context) {
+        if let Some(paths) = rfd::FileDialog::new().add_filter("Gbx", &["gbx", "Gbx", "GBX"]).pick_files() {
+            for path in paths {
+                self.session.load_path_in_background(path);
+            }
+        }
+    }
+
+    /// Opens the browser's file chooser through a file input; the click that asked for it still counts as the user's
+    /// gesture, which browsers require. The files are read asynchronously and arrive through `opened`.
+    #[cfg(target_arch = "wasm32")]
+    fn open_files(&mut self, ctx: &egui::Context) {
+        use wasm_bindgen::JsCast;
+        let Some(input) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.create_element("input").ok()) else { return };
+        let input: web_sys::HtmlInputElement = input.unchecked_into();
+        input.set_type("file");
+        input.set_multiple(true);
+        input.set_accept(".gbx,.Gbx,.GBX");
+        let sender = self.opened.0.clone();
+        let ctx = ctx.clone();
+        let chosen = input.clone();
+        // Freed once it runs; a cancelled chooser never runs it, leaving one small closure behind
+        let on_change = wasm_bindgen::closure::Closure::once_into_js(move || {
+            let Some(files) = chosen.files() else { return };
+            for file in (0..files.length()).filter_map(|i| files.get(i)) {
+                let (sender, ctx) = (sender.clone(), ctx.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    let name = file.name();
+                    match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+                        // The receiver lives as long as the app
+                        Ok(buffer) => {
+                            let _ = sender.send((name, js_sys::Uint8Array::new(&buffer).to_vec()));
+                        }
+                        Err(e) => web_sys::console::error_2(&format!("Couldn't read {name}").into(), &e),
+                    }
+                    ctx.request_repaint();
+                });
+            }
+        });
+        input.set_onchange(Some(on_change.unchecked_ref()));
+        input.click();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         for path in dropped {
             self.session.load_path_in_background(path);
+        }
+    }
+
+    /// The browser reads dropped files asynchronously; they arrive through `opened`, as picked files do
+    #[cfg(target_arch = "wasm32")]
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        for file in ctx.input(|i| i.raw.dropped_files.clone()) {
+            let sender = self.opened.0.clone();
+            let ctx = ctx.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let name = file.path().to_string_lossy().into_owned();
+                match file.bytes_async().await {
+                    Ok(bytes) => {
+                        let _ = sender.send((name, bytes));
+                    }
+                    Err(e) => web_sys::console::error_1(&format!("Couldn't read {name}: {e}").into()),
+                }
+                ctx.request_repaint();
+            });
         }
     }
 
@@ -127,22 +224,19 @@ impl TmtoolsApp {
     }
 }
 
-/// The loaded files and their runs; returns true when the replay library was asked for
-fn runs_panel(ui: &mut egui::Ui, session: &mut Session) -> bool {
-    let mut library = false;
+/// The loaded files and their runs; returns what was asked of the shell
+fn runs_panel(ui: &mut egui::Ui, session: &mut Session) -> Option<Request> {
+    let mut request = None;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         section(ui, "Files");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            #[cfg(not(target_arch = "wasm32"))]
             if ui.button("Library...").on_hover_text("Open replays from a gbx-tools-3d-node replay service").clicked() {
-                library = true;
+                request = Some(Request::Library);
             }
             if ui.button("Open...").on_hover_text("Open replays or any Gbx file; you can also drop files on the window").clicked() {
-                if let Some(paths) = rfd::FileDialog::new().add_filter("Gbx", &["gbx", "Gbx", "GBX"]).pick_files() {
-                    for path in paths {
-                        session.load_path_in_background(path);
-                    }
-                }
+                request = Some(Request::Open);
             }
         });
     });
@@ -153,8 +247,9 @@ fn runs_panel(ui: &mut egui::Ui, session: &mut Session) -> bool {
 
     if session.files().is_empty() {
         ui.add_space(20.0);
-        ui.vertical_centered(|ui| ui.label(egui::RichText::new("Drop .Replay.Gbx files here\nor use Open or Library.").color(WEAK)));
-        return library;
+        let hint = if cfg!(target_arch = "wasm32") { "Drop .Replay.Gbx files here\nor use Open." } else { "Drop .Replay.Gbx files here\nor use Open or Library." };
+        ui.vertical_centered(|ui| ui.label(egui::RichText::new(hint).color(WEAK)));
+        return request;
     }
 
     if session.runs().len() > 1 {
@@ -219,10 +314,11 @@ fn runs_panel(ui: &mut egui::Ui, session: &mut Session) -> bool {
     if let Some(f) = remove {
         session.remove_file(f);
     }
-    library
+    request
 }
 
 /// The asset export setting, at the foot of the side panel
+#[cfg(not(target_arch = "wasm32"))]
 fn assets_panel(ui: &mut egui::Ui, session: &mut Session) {
     ui.add_space(6.0);
     section(ui, "Game assets");
@@ -318,10 +414,13 @@ struct Args {
     tab: Option<String>,
     time: Option<f64>,
     focus: Option<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
     assets: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
     library: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_args() -> Args {
     let mut parsed = Args::default();
     let mut args = std::env::args().skip(1);
@@ -355,11 +454,13 @@ fn start_session(app: &mut TmtoolsApp, saved: Option<SavedSession>, args: Args) 
     }
     if let Some(saved) = &saved {
         app.active = saved.active_tab.min(app.modules.len().saturating_sub(1));
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(url) = saved.settings.get("shell.library_url") {
             app.library.url = url.clone();
         }
         app.session.restore(saved, args.paths.is_empty());
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = &args.assets {
         app.open_assets(dir);
     }
@@ -376,46 +477,76 @@ fn start_session(app: &mut TmtoolsApp, saved: Option<SavedSession>, args: Args) 
     if let Some(t) = args.time {
         app.session.seek(t);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if args.library {
         app.library.open = true;
         app.library.refresh();
     }
 }
 
+/// The app with its modules, the remembered session, and what `args` asks for
+fn create_app(cc: &eframe::CreationContext, args: Args) -> TmtoolsApp {
+    fonts::add_unicode_fallback(&cc.egui_ctx);
+    theme::apply(&cc.egui_ctx);
+    let modules: Vec<Box<dyn Module>> = vec![
+        Box::new(inputscope::InputScopeModule::default()),
+        Box::new(telemetry::TelemetryModule::default()),
+        Box::new(trajmap::TrajMapModule::default()),
+        Box::new(runreport::RunReportModule::default()),
+        Box::new(replayview::ReplayViewModule::default()),
+        Box::new(gbxinspect::GbxInspectModule::default()),
+        Box::new(mapedit::MapEditModule::default()),
+    ];
+    let mut app = TmtoolsApp {
+        modules,
+        active: 0,
+        session: Session::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        screenshot: screenshot::Screenshot::from_env(),
+        #[cfg(not(target_arch = "wasm32"))]
+        library: library::LibraryWindow::default(),
+        #[cfg(target_arch = "wasm32")]
+        opened: std::sync::mpsc::channel(),
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // The asset folder comes from the environment, else the one chosen last time; --assets overrides both
+        let remembered = std::env::var_os("TMTOOLS_ASSETS_DIR").map(PathBuf::from).or_else(|| cc.storage.and_then(|s| s.get_string(ASSETS_KEY)).map(PathBuf::from));
+        if let Some(dir) = remembered {
+            app.open_assets(&dir);
+        }
+    }
+    let saved = cc.storage.and_then(|s| s.get_string(SESSION_KEY)).and_then(|j| SavedSession::from_json(&j));
+    // Screenshot runs start clean, so they show exactly what the command line asks for
+    #[cfg(not(target_arch = "wasm32"))]
+    let saved = saved.filter(|_| app.screenshot.is_none());
+    start_session(&mut app, saved, args);
+    app
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 860.0]).with_title("tmtools").with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    eframe::run_native("tmtools", options, Box::new(|cc| Ok(Box::new(create_app(cc, parse_args())))))
+}
 
-    eframe::run_native(
-        "tmtools",
-        options,
-        Box::new(|cc| {
-            fonts::add_unicode_fallback(&cc.egui_ctx);
-            theme::apply(&cc.egui_ctx);
-            let modules: Vec<Box<dyn Module>> = vec![
-                Box::new(inputscope::InputScopeModule::default()),
-                Box::new(telemetry::TelemetryModule::default()),
-                Box::new(trajmap::TrajMapModule::default()),
-                Box::new(runreport::RunReportModule::default()),
-                Box::new(replayview::ReplayViewModule::default()),
-                Box::new(gbxinspect::GbxInspectModule::default()),
-                Box::new(mapedit::MapEditModule::default()),
-            ];
-            let mut app = TmtoolsApp { modules, active: 0, session: Session::default(), screenshot: screenshot::Screenshot::from_env(), library: library::LibraryWindow::default() };
-            // The asset folder comes from the environment, else the one chosen last time; --assets overrides both
-            let remembered = std::env::var_os("TMTOOLS_ASSETS_DIR")
-                .map(PathBuf::from)
-                .or_else(|| cc.storage.and_then(|s| s.get_string(ASSETS_KEY)).map(PathBuf::from));
-            if let Some(dir) = remembered {
-                app.open_assets(&dir);
-            }
-            // Screenshot runs start clean, so they show exactly what the command line asks for
-            let saved = if app.screenshot.is_some() { None } else { cc.storage.and_then(|s| s.get_string(SESSION_KEY)).and_then(|j| SavedSession::from_json(&j)) };
-            start_session(&mut app, saved, parse_args());
-            Ok(Box::new(app))
-        }),
-    )
+/// In the browser: draws into the page's canvas with id "tmtools"
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast;
+    wasm_bindgen_futures::spawn_local(async {
+        let canvas = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id("tmtools"))
+            .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            .expect("the page has a canvas with id tmtools");
+        let started = eframe::WebRunner::new().start(canvas, eframe::WebOptions::default(), Box::new(|cc| Ok(Box::new(create_app(cc, Args::default()))))).await;
+        if let Err(e) = started {
+            web_sys::console::error_1(&e);
+        }
+    });
 }

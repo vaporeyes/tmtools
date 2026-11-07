@@ -119,6 +119,38 @@ and speed, the active tab, and each module's settings (camera, overlays,
 graphs, filters). Files given on the command line open instead of the
 remembered ones.
 
+## Run in a browser
+
+The app also builds for the web with [Trunk](https://trunkrs.dev), drawing
+with WebGPU or WebGL:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cd crates/tmtools-app
+
+# Build into crates/tmtools-app/dist, a static site any web server can host
+trunk build --release
+
+# Or build and serve at http://127.0.0.1:8080, rebuilding on changes
+trunk serve --release
+```
+
+Trunk 0.22 rejects `NO_COLOR=1` in the environment; run it as
+`NO_COLOR=true trunk build --release` if your shell sets that.
+
+Open replays with **Open...** or by dropping them on the page; they are read
+in the browser and never uploaded. Every tab works, with these differences
+from the desktop app for now:
+
+- There are no game assets yet, so the Replay Viewer draws its untextured
+  view and the Map Editor can't place blocks.
+- The replay library, exports from the Run Report, map saving, and the map
+  generator's replay folder are desktop only.
+- Opened files aren't remembered between visits; tabs and settings are.
+- Characters egui's bundled fonts lack, such as Japanese or Korean in player
+  names, show as boxes; the desktop app's system font fallback has no browser
+  equivalent yet.
+
 ## Game assets
 
 The Replay Viewer can draw maps and cars with the game's own meshes and

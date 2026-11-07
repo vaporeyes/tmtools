@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- ABOUTME: The page Trunk builds the browser version of tmtools into: one full-window canvas the app draws in. -->
+<!-- ABOUTME: Build with `trunk build --release` (or `trunk serve`) from crates/tmtools-app; output goes to dist/. -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>tmtools</title>
+    <link data-trunk rel="rust" data-bin="tmtools" data-wasm-opt="2">
+    <style>
+        html, body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+            background: rgb(11, 17, 30);
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="tmtools"></canvas>
+</body>
+</html>

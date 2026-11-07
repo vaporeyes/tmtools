@@ -1680,6 +1680,7 @@ dependencies = [
  "tmreplay",
  "tmscene",
  "tmtools-core",
+ "web-time",
 ]
 
 [[package]]
@@ -3158,6 +3159,7 @@ dependencies = [
  "egui",
  "gbxinspect",
  "inputscope",
+ "js-sys",
  "mapedit",
  "png 0.17.16",
  "replayview",
@@ -3170,6 +3172,9 @@ dependencies = [
  "tmtools-core",
  "trajmap",
  "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

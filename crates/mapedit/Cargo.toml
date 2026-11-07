@@ -14,4 +14,9 @@ tmscene = { path = "../tmscene" }
 tmedit = { path = "../tmedit" }
 tmgen = { path = "../tmgen" }
 egui.workspace = true
+# std::time panics in the browser; this uses std natively and the browser clock on the web
+web-time = "1"
+
+# Native file dialogs; the browser build has none yet
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd.workspace = true
