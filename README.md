@@ -179,12 +179,14 @@ limits.
 ```bash
 # Once: log in and create the project
 npx wrangler login
-npx wrangler pages project create tmtools --production-branch main
+npx wrangler pages project create tmreplays --production-branch main
 
 # Each deploy; only changed files are uploaded
 TMTOOLS_ASSETS_DIR=/path/to/export crates/tmtools-app/deploy-pages.sh
 ```
 
+The site is served at `tmreplays.pages.dev`; if another account already has
+that subdomain, Pages adds a random suffix, shown when the project is created.
 `--build-only` stops before the upload, and `TMTOOLS_PAGES_PROJECT` picks
 another project name. To try the build locally as Pages serves it, run
 `npx wrangler pages dev pages` in `crates/tmtools-app`.
