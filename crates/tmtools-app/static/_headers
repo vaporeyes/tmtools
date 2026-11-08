@@ -1,0 +1,8 @@
+# ABOUTME: Cache rules for Cloudflare Pages. Trunk puts a content hash in the wasm and js names, so they never change;
+# ABOUTME: the asset export keeps the same names when it is regenerated, so it is cached for a day rather than forever.
+
+/tmtools-*
+  Cache-Control: public, max-age=31536000, immutable
+
+/api/*
+  Cache-Control: public, max-age=86400

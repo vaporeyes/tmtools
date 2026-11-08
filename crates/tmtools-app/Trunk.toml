@@ -7,7 +7,7 @@ no_spa = true
 # Only the app's own files: watching this whole folder would include dist/api, which Trunk follows to the export,
 # so every build's new link would start another build
 [watch]
-watch = ["src", "index.html", "Cargo.toml", "Trunk.toml"]
+watch = ["src", "static", "index.html", "Cargo.toml", "Trunk.toml"]
 
 [[hooks]]
 stage = "post_build"

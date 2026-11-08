@@ -166,6 +166,33 @@ Every tab works, with these differences from the desktop app for now:
   names, show as boxes; the desktop app's system font fallback has no browser
   equivalent yet.
 
+### Deploy to Cloudflare Pages
+
+`crates/tmtools-app/deploy-pages.sh` builds the site into
+`crates/tmtools-app/pages` (leaving `dist` to `trunk serve`), copies the
+export in as `api`, and uploads it with Wrangler. The build also carries a
+`404.html`, without which Pages would answer missing files with the page, and
+a `_headers` file that caches the hashed wasm and js for a year and the export
+for a day. The site is about 6,600 files and 165 MB, inside the free plan's
+limits.
+
+```bash
+# Once: log in and create the project
+npx wrangler login
+npx wrangler pages project create tmtools --production-branch main
+
+# Each deploy; only changed files are uploaded
+TMTOOLS_ASSETS_DIR=/path/to/export crates/tmtools-app/deploy-pages.sh
+```
+
+`--build-only` stops before the upload, and `TMTOOLS_PAGES_PROJECT` picks
+another project name. To try the build locally as Pages serves it, run
+`npx wrangler pages dev pages` in `crates/tmtools-app`.
+
+The export holds meshes and textures extracted from TrackMania Forever, which
+belong to Nadeo and Ubisoft. Before making the site public, check that you may
+redistribute them, or keep it private with Cloudflare Access.
+
 ## Game assets
 
 The Replay Viewer can draw maps and cars with the game's own meshes and
