@@ -1,0 +1,21 @@
+# ABOUTME: Trunk settings for the browser build: links the game asset export in as api/ after each build, from
+# ABOUTME: TMTOOLS_ASSETS_DIR, and serves real 404s for missing files so absent meshes and textures read as absent.
+
+[serve]
+no_spa = true
+
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = [
+    "-c",
+    '''
+    dir="${TMTOOLS_ASSETS_DIR:-}"
+    if [ -z "$dir" ]; then
+        echo "TMTOOLS_ASSETS_DIR is not set, so the site has no game assets"
+        exit 0
+    fi
+    if [ -d "$dir/api" ]; then dir="$dir/api"; fi
+    ln -s "$dir" "$TRUNK_STAGING_DIR/api"
+    ''',
+]

@@ -144,14 +144,17 @@ in the browser and never uploaded.
 To draw maps with game assets, host the asset export's `api` folder next to
 the page, as `dist/api`. The page looks for it when it starts and shows
 "Game assets: ... from this site" when it finds one. A map fetches only the
-meshes and textures it uses. For local testing, link the export in and serve
-`dist` with any static server that answers missing files with a 404 (Trunk's
-dev server answers them with the page instead):
+meshes and textures it uses. When `TMTOOLS_ASSETS_DIR` is set, every Trunk
+build links the export in as `dist/api` (see `Trunk.toml`), so `trunk serve`
+has the assets too:
 
 ```bash
-ln -s "$TMTOOLS_ASSETS_DIR" dist/api   # the export's api folder
-uv run python -m http.server 8080 -d dist
+TMTOOLS_ASSETS_DIR=/path/to/export NO_COLOR=true trunk serve --release
 ```
+
+Without it, the page falls back to the untextured view. To deploy, copy the
+export's `api` folder into the site, and serve it from a host that answers
+missing files with a 404 rather than the page.
 
 Every tab works, with these differences from the desktop app for now:
 
