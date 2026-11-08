@@ -58,7 +58,7 @@ pub fn tas_script(inputs: &[Input], track: &InputTrack, title: &str) -> String {
         }
     }
     lines.sort_by_key(|(t, _)| *t);
-    let mut out = format!("# {title}\n# Exported by tmtools from the replay's recorded inputs\n");
+    let mut out = format!("# {title}\n# Exported by TMTools from the replay's recorded inputs\n");
     for (_, line) in lines {
         out.push_str(&line);
         out.push('\n');
@@ -131,7 +131,7 @@ mod tests {
         let inputs = [button(10, "Accelerate", true), button(970, "SteerRight", true), button(1090, "SteerRight", false), button(5000, "Respawn", true)];
         let track = InputTrack::new(&inputs, 12_850).unwrap();
         let script = tas_script(&inputs, &track, "Run on Map");
-        assert_eq!(script, "# Run on Map\n# Exported by tmtools from the replay's recorded inputs\n0.01 press up\n0.97-1.09 press right\n5.00 press enter\n");
+        assert_eq!(script, "# Run on Map\n# Exported by TMTools from the replay's recorded inputs\n0.01 press up\n0.97-1.09 press right\n5.00 press enter\n");
     }
 
     #[test]

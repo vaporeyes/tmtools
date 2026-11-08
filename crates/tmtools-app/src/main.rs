@@ -75,7 +75,7 @@ impl eframe::App for TmtoolsApp {
 
         egui::Panel::top("tmtools-tabs").frame(egui::Frame::new().fill(theme::NIGHT).inner_margin(egui::Margin::symmetric(12, 8))).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("tmtools").size(18.0).strong().color(FINISH));
+                ui.label(egui::RichText::new("TMTools").size(18.0).strong().color(FINISH));
                 ui.add_space(12.0);
                 for (i, m) in self.modules.iter().enumerate() {
                     let tab = ui.selectable_label(self.active == i, egui::RichText::new(m.name()).size(14.0));
@@ -543,7 +543,7 @@ fn create_app(cc: &eframe::CreationContext, args: Args) -> TmtoolsApp {
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 860.0]).with_title("tmtools").with_drag_and_drop(true),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 860.0]).with_title("TMTools").with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

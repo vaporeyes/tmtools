@@ -1,4 +1,4 @@
-# tmtools
+# TMTools
 
 A modular Rust + [egui](https://github.com/emilk/egui) toolset for analyzing
 TrackMania Forever replays. The shell hosts independent modules in a tab bar,
@@ -113,7 +113,7 @@ as in `https://user:password@host`), search by map or player, and open one.
 Downloads are kept in the system cache folder (`tmtools/library`), so they open
 again with the session. `--library` opens the window at startup.
 
-tmtools remembers the last session: the replays you had open (those still on
+TMTools remembers the last session: the replays you had open (those still on
 disk), the focused and hidden runs, placed sector splits, the playback time
 and speed, the active tab, and each module's settings (camera, overlays,
 graphs, filters). Files given on the command line open instead of the
@@ -199,7 +199,7 @@ The Replay Viewer can draw maps and cars with the game's own meshes and
 textures. They come from an asset export made from your TrackMania Forever
 install by
 [gbx-tools-3d-node](https://github.com/vaporeyes/gbx-tools-3d-node)
-(`npm run export -- <game dir> <export dir>`); tmtools reads the same folder
+(`npm run export -- <game dir> <export dir>`); TMTools reads the same folder
 the web viewer serves and never bundles any game files.
 
 Choose the folder with **Choose asset folder...** at the foot of the side

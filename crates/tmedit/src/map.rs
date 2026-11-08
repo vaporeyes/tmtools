@@ -288,7 +288,7 @@ impl Map {
         self.chunk.write(&mut w);
         if w.id_state() != self.ids_after && !self.tail.ids_free() {
             return format_err(if self.tail.clip_spans.is_empty() {
-                "this map has chunks after its blocks that tmtools can't read, so block types can't be added or used up"
+                "this map has chunks after its blocks that TMTools can't read, so block types can't be added or used up"
             } else {
                 "this map's MediaTracker clips may refer to block names; drop the clips to add or use up block types"
             });

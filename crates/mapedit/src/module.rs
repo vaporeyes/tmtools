@@ -96,7 +96,7 @@ fn open_bytes(bytes: &[u8], source: String) -> Result<Doc, String> {
         Ok(replay) => replay.embedded_map.ok_or("This replay has no embedded map")?,
         Err(_) => bytes.to_vec(),
     };
-    let map = Map::parse(&map_bytes).map_err(|e| format!("Not a map tmtools can edit: {e}"))?;
+    let map = Map::parse(&map_bytes).map_err(|e| format!("Not a map TMTools can edit: {e}"))?;
     let challenge = tmreplay::parse_challenge(&map_bytes).map_err(|e| e.to_string())?;
     let mut doc = Doc::new(map, source, seed());
     doc.collection = challenge.collection;
@@ -108,7 +108,7 @@ fn open_bytes(bytes: &[u8], source: String) -> Result<Doc, String> {
 fn file_name(name: &str) -> String {
     let plain: String = tmreplay::strip_formatting(name).chars().filter(|c| !r#"<>:"/\|?*"#.contains(*c)).collect();
     let plain = plain.trim();
-    format!("{}.Challenge.Gbx", if plain.is_empty() { "tmtools map" } else { plain })
+    format!("{}.Challenge.Gbx", if plain.is_empty() { "TMTools map" } else { plain })
 }
 
 impl MapEditModule {
@@ -299,7 +299,7 @@ impl MapEditModule {
         if !doc.map.tail.ids_free() {
             ui.add_space(4.0);
             if doc.map.tail.clip_spans.is_empty() {
-                ui.label(egui::RichText::new("This map has data after its blocks that tmtools can't read, so only block types it already uses can be placed.").small().color(WEAK));
+                ui.label(egui::RichText::new("This map has data after its blocks that TMTools can't read, so only block types it already uses can be placed.").small().color(WEAK));
             } else {
                 ui.label(egui::RichText::new("MediaTracker clips may refer to block names, so only block types the map already uses can be placed.").small().color(WEAK));
                 if ui.button("Drop clips").on_hover_text("Remove the intro, in-game, end-race, and global clips").clicked() {
