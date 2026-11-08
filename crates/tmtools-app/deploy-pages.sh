@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-project="${TMTOOLS_PAGES_PROJECT:-tmtools}"
+project="${TMTOOLS_PAGES_PROJECT:-tmreplays}"
 assets="${TMTOOLS_ASSETS_DIR:?Set TMTOOLS_ASSETS_DIR to the asset export (the folder holding api/, or api/ itself)}"
 if [ -d "$assets/api" ]; then assets="$assets/api"; fi
 if [ ! -f "$assets/collections/TMF" ]; then
