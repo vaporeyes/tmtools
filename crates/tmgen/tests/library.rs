@@ -17,6 +17,9 @@ fn generated_maps_read_back_whole() {
     let infos = store.block_infos("Stadium").unwrap();
     let library = read_library(&replays, &infos).unwrap();
     let (_, base) = library.bases.first().expect("a base map");
+    // The Map Editor's New track: the base with no blocks at all
+    let blank = tmreplay::parse_challenge(&write_map(base, &[], "New track", "", 1).unwrap()).unwrap();
+    assert_eq!((blank.name.as_str(), blank.blocks.len()), ("New track", 0));
     // Learned again into fresh hash maps, the same seed still gives the same track
     let again = read_library(&replays, &infos).unwrap();
     for seed in 1..=3 {

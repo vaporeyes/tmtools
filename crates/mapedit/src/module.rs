@@ -52,6 +52,8 @@ pub struct MapEditModule {
     generate_folder: Option<std::path::PathBuf>,
     learned: Option<(std::path::PathBuf, tmgen::Library)>,
     generate: tmgen::Settings,
+    /// The open map was made here by New track or Generate, so Generate may replace it; loaded maps can't be generated over
+    created: bool,
 }
 
 impl Default for MapEditModule {
@@ -70,6 +72,7 @@ impl Default for MapEditModule {
             generate_folder: None,
             learned: None,
             generate: tmgen::Settings::default(),
+            created: false,
         }
     }
 }
@@ -112,9 +115,9 @@ fn file_name(name: &str) -> String {
 }
 
 impl MapEditModule {
-    /// The Generate menu: a Stadium platform/tech track from what cars did in a folder of replays, opened for editing
-    fn generate_menu(&mut self, ui: &mut egui::Ui, session: &Session) {
-        ui.label(egui::RichText::new("A Stadium platform/tech track, built from block connections real cars drove in your replays.").small().weak());
+    /// The New track menu: an empty Stadium map built on a map from a folder of replays, which Generate can then fill
+    fn new_track_menu(&mut self, ui: &mut egui::Ui, session: &Session) {
+        ui.label(egui::RichText::new("An empty Stadium map to build by hand or fill with Generate. Its base and Generate's block connections come from your replays.").small().weak());
         ui.horizontal(|ui| {
             let folder = self.generate_folder.as_ref().map_or("choose a replay folder".to_owned(), |f| f.display().to_string());
             ui.label(egui::RichText::new(folder).small());
@@ -125,6 +128,22 @@ impl MapEditModule {
                 }
             }
         });
+        if ui.add_enabled(self.generate_folder.is_some(), egui::Button::new("Create")).clicked() {
+            match self.blank(session) {
+                Ok(doc) => {
+                    self.open(doc);
+                    self.created = true;
+                    self.message = Some("Created an empty track; place blocks or use Generate".into());
+                }
+                Err(e) => self.message = Some(e),
+            }
+            ui.close();
+        }
+    }
+
+    /// The Generate menu: a Stadium platform/tech track from what cars did in a folder of replays, replacing the created track
+    fn generate_menu(&mut self, ui: &mut egui::Ui, session: &Session) {
+        ui.label(egui::RichText::new("A Stadium platform/tech track, built from block connections real cars drove in your replays.").small().weak());
         egui::Grid::new("mapedit-generate").num_columns(2).show(ui, |ui| {
             ui.label("Seed");
             ui.add(egui::DragValue::new(&mut self.generate.seed).range(1..=u64::MAX));
@@ -160,6 +179,7 @@ impl MapEditModule {
                 Ok(doc) => {
                     let text = format!("Generated {} with seed {}; set your login as Author and Save as to try it in the game", doc.name, self.generate.seed);
                     self.open(doc);
+                    self.created = true;
                     text
                 }
                 Err(e) => e,
@@ -168,7 +188,8 @@ impl MapEditModule {
         }
     }
 
-    fn generated(&mut self, session: &Session) -> Result<Doc, String> {
+    /// What the chosen replay folder teaches, read once per folder
+    fn library(&mut self, session: &Session) -> Result<&tmgen::Library, String> {
         let folder = self.generate_folder.clone().ok_or("Choose a replay folder to learn from")?;
         let store = session.assets.as_ref().ok_or("Choose the game asset folder first")?;
         if self.learned.as_ref().is_none_or(|(f, _)| *f != folder) {
@@ -176,13 +197,28 @@ impl MapEditModule {
             let library = tmgen::read_library(&folder, &infos).map_err(|e| format!("{}: {e}", folder.display()))?;
             self.learned = Some((folder, library));
         }
-        let (_, library) = self.learned.as_ref().expect("learned above");
+        Ok(&self.learned.as_ref().expect("learned above").1)
+    }
+
+    fn blank(&mut self, session: &Session) -> Result<Doc, String> {
+        let library = self.library(session)?;
         let (_, base) = library.bases.first().ok_or("No TMF Stadium map in that folder's replays can be built on")?;
-        let track = tmgen::generate(&library.model, self.generate).ok_or("No track found for these settings; try another seed or fewer pieces")?;
-        let supports = tmgen::pillars(&library.model, &track, self.generate);
+        let name = "New track".to_owned();
+        let bytes = tmgen::write_map(base, &[], &name, "", seed())?;
+        let mut doc = open_bytes(&bytes, name)?;
+        doc.dirty = true;
+        Ok(doc)
+    }
+
+    fn generated(&mut self, session: &Session) -> Result<Doc, String> {
+        let settings = self.generate;
+        let library = self.library(session)?;
+        let (_, base) = library.bases.first().ok_or("No TMF Stadium map in that folder's replays can be built on")?;
+        let track = tmgen::generate(&library.model, settings).ok_or("No track found for these settings; try another seed or fewer pieces")?;
+        let supports = tmgen::pillars(&library.model, &track, settings);
         let blocks: Vec<tmgen::Placed> = track.into_iter().chain(supports).collect();
-        let name = format!("tmgen {}", self.generate.seed);
-        let bytes = tmgen::write_map(base, &blocks, &name, "", self.generate.seed)?;
+        let name = format!("tmgen {}", settings.seed);
+        let bytes = tmgen::write_map(base, &blocks, &name, "", settings.seed)?;
         let mut doc = open_bytes(&bytes, name)?;
         doc.dirty = true;
         Ok(doc)
@@ -199,6 +235,7 @@ impl MapEditModule {
         self.doc = Some(doc);
         self.fitted = false;
         self.brush = None;
+        self.created = false;
     }
 
     /// Loads the block catalog for the open map's environment once the game assets are available
@@ -227,7 +264,10 @@ impl MapEditModule {
                     }
                 }
             }
-            ui.menu_button("Generate", |ui| self.generate_menu(ui, session)).response.on_hover_text("Build a new Stadium platform/tech track from your replays");
+            ui.menu_button("New track", |ui| self.new_track_menu(ui, session)).response.on_hover_text("Create an empty Stadium map to build by hand or generate");
+            if self.created {
+                ui.menu_button("Generate", |ui| self.generate_menu(ui, session)).response.on_hover_text("Replace this new track with a Stadium platform/tech track built from your replays");
+            }
             let maps: Vec<usize> = (0..session.files().len()).filter(|&f| session.files()[f].replay.as_ref().map_or(true, |r| r.embedded_map.is_some())).collect();
             if !maps.is_empty() {
                 let mut chosen = None;
@@ -594,7 +634,7 @@ impl Module for MapEditModule {
             ui.label(egui::RichText::new(message).small().color(WEAK));
         }
         if self.doc.is_none() {
-            ui.centered_and_justified(|ui| ui.label("Open a map, or pick a loaded replay's map, to edit its blocks."));
+            ui.centered_and_justified(|ui| ui.label("Open a map, pick a loaded replay's map, or create a New track to edit its blocks."));
             return;
         }
         self.keys(ui);
