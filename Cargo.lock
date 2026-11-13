@@ -2632,6 +2632,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "runcompare"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "inputscope",
+ "tmreplay",
+ "tmtools-core",
+]
+
+[[package]]
 name = "runreport"
 version = "0.1.0"
 dependencies = [
@@ -3169,6 +3179,7 @@ dependencies = [
  "png 0.17.16",
  "replayview",
  "rfd",
+ "runcompare",
  "runreport",
  "serde",
  "serde_json",

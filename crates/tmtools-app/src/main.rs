@@ -510,6 +510,7 @@ fn create_app(cc: &eframe::CreationContext, args: Args) -> TmtoolsApp {
         Box::new(replayview::ReplayViewModule::default()),
         Box::new(gbxinspect::GbxInspectModule::default()),
         Box::new(mapedit::MapEditModule::default()),
+        Box::new(runcompare::RunCompareModule::default()),
     ];
     let mut app = TmtoolsApp {
         modules,

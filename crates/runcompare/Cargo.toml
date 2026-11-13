@@ -1,0 +1,13 @@
+# ABOUTME: runcompare module: every visible run on the focused run's map as stacked input lanes on one synced axis,
+# ABOUTME: aligned by race time or track position, with a table of checkpoint deltas and input statistics.
+[package]
+name = "runcompare"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tmtools-core = { path = "../tmtools-core" }
+tmreplay = { path = "../tmreplay" }
+inputscope = { path = "../inputscope" }
+egui.workspace = true

@@ -17,6 +17,7 @@ members = [
     "crates/gbxinspect",
     "crates/replayview",
     "crates/runreport",
+    "crates/runcompare",
     "crates/tmtools-app",
 ]
 

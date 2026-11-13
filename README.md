@@ -24,6 +24,9 @@ any tab moves all of them:
   view of any Gbx file or a replay's embedded map.
 - **Map Editor** - a top-down, level-by-level block editor for a map file or
   a replay's embedded map, saving a new map the game can load.
+- **Run Compare** - every run on one map as stacked input lanes on a shared
+  axis, aligned by race time or track position, with a table of checkpoint
+  deltas and hold statistics against a reference run.
 
 ## Screenshots
 
@@ -73,6 +76,7 @@ tmtools/
     trajmap/        Trajectory Map module
     replayview/     Replay Viewer module
     runreport/      Run Report module
+    runcompare/     Run Compare module
     gbxinspect/     Gbx Inspector module
     mapedit/        Map Editor module
     tmtools-app/    eframe shell: tabs, run list, playback bar
@@ -272,6 +276,25 @@ on the same map: green where the focused run gains, red where it loses, as
 the slope of the gap between them over 0.4 s (full color at the 95th
 percentile rate, shown in the legend). Gray stretches are where the lines are
 too far apart to compare. Hovering then also shows the gap and its trend.
+
+## Run Compare
+
+Open any number of replays of one map; every visible run on the focused
+run's map gets a lane of Left, Right, Gas, and Brake rows on one shared time
+axis. The focused run is the reference and comes first.
+
+- Drag to pan, scroll to zoom, and click to seek, as in the Input Analyzer.
+  Hovering lists every run's inputs at that tick.
+- **Align by track position** draws each run's inputs where its car was on
+  the track relative to the reference, so inputs for the same corner line
+  up; hovering then also shows each run's own clock.
+- The gutter shows each run's finish against the reference. Click a run's
+  name there or in the table to make it the reference; hide runs in the run
+  list to leave them out.
+- The **Comparison** table gives the reference's finish and checkpoint times
+  and every other run's difference to them (green ahead, red behind), then
+  each channel's hold count and total time held, steering changes per
+  second, and respawns.
 
 ## Run Report
 

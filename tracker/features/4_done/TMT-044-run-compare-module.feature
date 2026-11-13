@@ -1,12 +1,12 @@
 # id: TMT-044
 # type: feature
-# status: started
+# status: done
 
 Feature: Run Compare module
 
   Stacked input lanes for every run on one map against a reference run, aligned by race time
   or track position, plus a table of checkpoint deltas and per-channel hold statistics.
-  Not yet committed.
+  Landed with the Run Compare commit.
 
   Scenario: Compare runs on one map
     Given several runs on the focused run's map
@@ -23,4 +23,4 @@ Feature: Run Compare module
 - [x] runcompare crate with compare and module
 - [x] Register the module in tmtools-app
 - [x] README section
-- [ ] Commit the work
+- [x] Commit the work
