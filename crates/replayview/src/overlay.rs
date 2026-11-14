@@ -25,8 +25,8 @@ pub fn screen_line(points: &[Vec3], width_px: f32, color: [f32; 4], out: &mut Ve
 
 /// A strip on the ground through the points (each a point and the up direction there), width units across and lifted
 /// a little along up. Each point's sides face across the path through it, so neighboring quads share edges and the
-/// strip blends evenly.
-pub fn ground_strip(points: &[(Vec3, Vec3)], width: f32, lift: f32, color: [f32; 4], out: &mut Vec<ColorVertex>) {
+/// strip blends evenly. The profile (fraction of the width, opacity) shades it across, a lane between each two stops.
+pub fn ground_strip(points: &[(Vec3, Vec3)], width: f32, lift: f32, color: [f32; 4], profile: &[(f32, f32)], out: &mut Vec<ColorVertex>) {
     let n = points.len();
     let sides: Vec<(Vec3, Vec3)> = (0..n)
         .map(|i| {
@@ -42,8 +42,12 @@ pub fn ground_strip(points: &[(Vec3, Vec3)], width: f32, lift: f32, color: [f32;
             continue;
         }
         let ((a_left, a_right), (b_left, b_right)) = (sides[i - 1], sides[i]);
-        for corner in [a_left, a_right, b_right, a_left, b_right, b_left] {
-            out.push(ColorVertex { position: corner.to_array(), color });
+        let vertex = |p: Vec3, opacity: f32| ColorVertex { position: p.to_array(), color: [color[0], color[1], color[2], color[3] * opacity] };
+        for lane in profile.windows(2) {
+            let ((f0, o0), (f1, o1)) = (lane[0], lane[1]);
+            let (a0, a1) = (vertex(a_left.lerp(a_right, f0), o0), vertex(a_left.lerp(a_right, f1), o1));
+            let (b0, b1) = (vertex(b_left.lerp(b_right, f0), o0), vertex(b_left.lerp(b_right, f1), o1));
+            out.extend([a0, a1, b1, a0, b1, b0]);
         }
     }
 }
@@ -85,15 +89,29 @@ mod tests {
     fn ground_strips_lie_flat_and_span_their_width() {
         let mut out = Vec::new();
         let flat = |x: f32| (Vec3::new(x, 1.0, 0.0), Vec3::Y);
-        ground_strip(&[flat(0.0), flat(1.0), flat(1.0), flat(3.0)], 0.4, 0.05, [0.0, 0.0, 0.0, 0.5], &mut out);
+        let solid = [(0.0, 1.0), (1.0, 1.0)];
+        ground_strip(&[flat(0.0), flat(1.0), flat(1.0), flat(3.0)], 0.4, 0.05, [0.0, 0.0, 0.0, 0.5], &solid, &mut out);
         // Two quads: the repeated point adds none
         assert_eq!(out.len(), 12);
         assert!(out.iter().all(|v| (v.position[1] - 1.05).abs() < 1e-6));
         let (lo, hi) = out.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v.position[2]), hi.max(v.position[2])));
         assert!((lo + 0.2).abs() < 1e-6 && (hi - 0.2).abs() < 1e-6, "{lo} {hi}");
         let mut none = Vec::new();
-        ground_strip(&[flat(0.0)], 0.4, 0.0, [1.0; 4], &mut none);
+        ground_strip(&[flat(0.0)], 0.4, 0.0, [1.0; 4], &solid, &mut none);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn ground_strips_shade_across_by_their_profile() {
+        let mut out = Vec::new();
+        let flat = |x: f32| (Vec3::new(x, 0.0, 0.0), Vec3::Y);
+        // Dark edges, a faint middle: two lanes meeting at the center
+        ground_strip(&[flat(0.0), flat(1.0)], 1.0, 0.0, [0.0, 0.0, 0.0, 0.5], &[(0.0, 1.0), (0.5, 0.2), (1.0, 1.0)], &mut out);
+        assert_eq!(out.len(), 12);
+        for v in &out {
+            let expected = if v.position[2].abs() < 1e-6 { 0.1 } else { 0.5 };
+            assert!((v.color[3] - expected).abs() < 1e-6, "{:?} {:?}", v.position, v.color);
+        }
     }
 
     #[test]

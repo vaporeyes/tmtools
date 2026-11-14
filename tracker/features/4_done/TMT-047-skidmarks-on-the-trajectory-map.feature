@@ -1,6 +1,6 @@
 # id: TMT-047
 # type: feature
-# status: backlog
+# status: done
 
 
 Feature: Skidmarks on the Trajectory Map
@@ -19,6 +19,7 @@ Feature: Skidmarks on the Trajectory Map
     Then I can see where each slide starts and ends
 
 # Subtasks
-- [ ] Reuse tmreplay::slides from TMT-046
-- [ ] Offset marks by wheel position from the car's heading
-- [ ] Toggle saved with module settings
+- [x] Reuse tmreplay::slides from TMT-046
+- [x] Offset marks by wheel position from the car's heading (Stadium car offsets shared with the Replay Viewer)
+- [x] Toggle saved with module settings
+- [x] Shade marks in both views by the GrassMarkFenceIntens profile (dark edges, faint fill), edges widened to stay visible

@@ -283,6 +283,15 @@ the slope of the gap between them over 0.4 s (full color at the 95th
 percentile rate, shown in the legend). Gray stretches are where the lines are
 too far apart to compare. Hovering then also shows the gap and its trend.
 
+**Skidmarks** draws a dark mark under the racing lines wherever a wheel slid
+on the ground, for every visible run (fainter for runs other than the focused
+one), so you can see where each run's slides start and end. Marks follow
+each wheel's contact point and are a tyre wide, never thinner than a few
+pixels, so zoomed out a slide shows as a dark band beside the line. Each is
+shaded like the Replay Viewer's, outlined with a faint fill. Hover a
+mark to read its slide: when it started, how long it lasted, speed in and
+out, and which wheels slid.
+
 ## Run Compare
 
 Open any number of replays of one map; every visible run on the focused
@@ -378,6 +387,9 @@ touching the ground, from the start of the run up to the playhead, so speed
 slides and drifts show where they began and ended. Each mark is a tyre wide
 and follows the wheel's contact point through the suspension; other runs'
 marks are fainter, and the wireframe view draws them as thin light lines.
+Marks are shaded across like the game's `GrassMarkFenceIntens` texture: dark
+edges around a faint fill, the edges widened a little so they show from the
+usual camera distances.
 
 **Chase** uses each vehicle's own chase camera settings from the export;
 **Orbit car** and **Overview** turn with a drag and zoom with the wheel. The

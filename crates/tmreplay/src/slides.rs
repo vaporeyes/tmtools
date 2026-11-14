@@ -1,7 +1,8 @@
 // ABOUTME: Where each wheel slid on the ground, the car's slides (any wheel sliding, short grips merged) with their speeds
 // ABOUTME: and peak slip angle, and the slip angle itself: how far the nose points from where the car travels.
 
-use crate::Sample;
+use crate::gap::{position_at, rotation_at};
+use crate::{Quat, Sample, Vec3};
 
 /// Below this speed across the car's floor the direction of travel is noise, so the slip angle reads as zero
 const SLIP_MIN_KMH: f32 = 10.0;
@@ -106,6 +107,42 @@ pub fn slides(samples: &[Sample]) -> Vec<Slide> {
         .collect()
 }
 
+/// Where the Stadium car's wheels (FL, FR, RR, RL) touch the ground in car space (x left, y up, z forward), as its
+/// rigged model places them; for drawing skidmarks without the model
+pub const STADIUM_WHEEL_CONTACTS: [[f32; 3]; 4] = [[0.74, 0.0, 1.78], [-0.74, 0.0, 1.78], [-0.885, 0.0, -1.21], [0.885, 0.0, -1.21]];
+
+/// A skidmark's cross-section as (fraction of its width, opacity), from TMF's Vehicles/Media/Texture/GrassMarkFenceIntens:
+/// dark at both edges, falling over the outer 8% to a faint fill. The texture doesn't vary along the mark, so shading a
+/// strip across by this profile looks the same as texturing it
+pub const SKID_PROFILE: [(f32, f32); 10] = [(0.0, 1.0), (0.02, 0.85), (0.043, 0.565), (0.066, 0.31), (0.082, 0.18), (0.918, 0.18), (0.934, 0.31), (0.957, 0.565), (0.98, 0.85), (1.0, 1.0)];
+
+/// SKID_PROFILE with each dark edge at least min_edge of the width (a fraction; the edges meet at the center past a
+/// half), for marks too narrow where they're drawn to show the texture's thin edges
+pub fn skid_profile(min_edge: f32) -> [(f32, f32); 10] {
+    // Where the fill starts, as a fraction of the width in from an edge
+    let fill = SKID_PROFILE.iter().map(|&(f, _)| f).filter(|&f| f < 0.5).fold(0.0, f32::max);
+    let stretch = (min_edge / fill).max(1.0);
+    SKID_PROFILE.map(|(f, opacity)| {
+        let in_from_edge = (f.min(1.0 - f) * stretch).min(0.5);
+        (if f < 0.5 { in_from_edge } else { 1.0 - in_from_edge }, opacity)
+    })
+}
+
+/// v rotated by q
+fn rotate(q: Quat, v: Vec3) -> Vec3 {
+    // v + w t + q x t, with t = 2 q x v
+    let t = [2.0 * (q.y * v.z - q.z * v.y), 2.0 * (q.z * v.x - q.x * v.z), 2.0 * (q.x * v.y - q.y * v.x)];
+    Vec3 { x: v.x + q.w * t[0] + (q.y * t[2] - q.z * t[1]), y: v.y + q.w * t[1] + (q.z * t[0] - q.x * t[2]), z: v.z + q.w * t[2] + (q.x * t[1] - q.y * t[0]) }
+}
+
+/// Where a wheel of the Stadium car touched the ground at time_ms, in the world
+pub fn wheel_contact_at(samples: &[Sample], time_ms: f32, wheel: usize) -> Option<Vec3> {
+    let (p, q) = (position_at(samples, time_ms)?, rotation_at(samples, time_ms)?);
+    let [x, y, z] = STADIUM_WHEEL_CONTACTS[wheel];
+    let offset = rotate(q, Vec3 { x, y, z });
+    Some(Vec3 { x: p.x + offset.x, y: p.y + offset.y, z: p.z + offset.z })
+}
+
 /// Wheel names in mask order, for labels
 pub const WHEEL_NAMES: [&str; 4] = ["FL", "FR", "RR", "RL"];
 
@@ -113,12 +150,10 @@ pub const WHEEL_NAMES: [&str; 4] = ["FL", "FR", "RR", "RL"];
 /// (the nose points left of the travel), negative to the left. Zero when the car barely moves across its floor, as
 /// when standing still or falling flat.
 pub fn slip_angle_deg(s: &Sample) -> f32 {
-    // The velocity in the car's frame, rotated by the inverse of the car's rotation: v + w t + q x t, t = 2 q x v
-    let (qx, qy, qz, w) = (-s.rotation.x, -s.rotation.y, -s.rotation.z, s.rotation.w);
-    let v = s.velocity;
-    let t = [2.0 * (qy * v.z - qz * v.y), 2.0 * (qz * v.x - qx * v.z), 2.0 * (qx * v.y - qy * v.x)];
-    let local_x = v.x + w * t[0] + (qy * t[2] - qz * t[1]);
-    let local_z = v.z + w * t[2] + (qx * t[1] - qy * t[0]);
+    // The velocity in the car's frame, rotated by the inverse of the car's rotation
+    let q = s.rotation;
+    let local = rotate(Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w }, s.velocity);
+    let (local_x, local_z) = (local.x, local.z);
     if local_x.hypot(local_z) * 3.6 < SLIP_MIN_KMH {
         return 0.0;
     }
@@ -129,6 +164,16 @@ pub fn slip_angle_deg(s: &Sample) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skid_profiles_widen_thin_edges_up_to_the_center() {
+        assert_eq!(skid_profile(0.0), SKID_PROFILE);
+        let wide = skid_profile(0.2);
+        assert!((wide[4].0 - 0.2).abs() < 1e-6 && (wide[5].0 - 0.8).abs() < 1e-6, "{wide:?}");
+        assert!(wide.windows(2).all(|w| w[0].0 <= w[1].0) && wide.iter().zip(SKID_PROFILE).all(|(a, b)| a.1 == b.1));
+        let narrow = skid_profile(0.9);
+        assert!(narrow[4..6].iter().all(|&(f, _)| f == 0.5), "{narrow:?}");
+    }
 
     fn sample(sliding: u8, grounded: u8) -> Sample {
         Sample { sliding, grounded, ..Default::default() }
@@ -184,6 +229,19 @@ mod tests {
         let at = |t: i32, v: [f32; 3]| Sample { time_ms: t, sliding: 0b0011, grounded: 0b1111, ..moving(v, straight) };
         let found = slides(&[at(0, [-5.0, 0.0, 30.0]), at(100, [20.0, 0.0, 20.0]), at(200, [-10.0, 0.0, 30.0])]);
         assert!((found[0].peak_slip_deg + 45.0).abs() < 1e-4 && found[0].peak_slip_at_ms == 100, "{:?}", found[0]);
+    }
+
+    #[test]
+    fn wheel_contacts_turn_with_the_car() {
+        let at = |rotation: Quat| [Sample { position: Vec3 { x: 10.0, y: 2.0, z: 5.0 }, rotation, ..Default::default() }];
+        let straight = at(Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 });
+        let fl = wheel_contact_at(&straight, 0.0, 0).unwrap();
+        assert!((fl.x - 10.74).abs() < 1e-5 && (fl.y - 2.0).abs() < 1e-5 && (fl.z - 6.78).abs() < 1e-5, "{fl:?}");
+        // Turned a quarter left, the nose points along +x and the left side along -z
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let fl = wheel_contact_at(&at(Quat { x: 0.0, y: h, z: 0.0, w: h }), 0.0, 0).unwrap();
+        assert!((fl.x - 11.78).abs() < 1e-5 && (fl.z - 4.26).abs() < 1e-5, "{fl:?}");
+        assert!(wheel_contact_at(&[], 0.0, 0).is_none());
     }
 
     #[test]

@@ -54,20 +54,24 @@ impl MapView {
 /// The point on the path nearest to a screen position, as (time in ms, screen distance), interpolated along the
 /// segment between samples
 pub fn nearest_on_path(samples: &[Sample], to_screen: impl Fn([f32; 2]) -> Pos2, pointer: Pos2) -> Option<(f32, f32)> {
+    nearest_on_line(samples.iter().map(|s| (to_screen([s.position.x, s.position.z]), s.time_ms as f32)), pointer)
+}
+
+/// The point on a line of (screen point, time in ms) nearest to a screen position, as (time, screen distance),
+/// interpolated along the segment it falls on; a single point counts as itself
+pub fn nearest_on_line(points: impl IntoIterator<Item = (Pos2, f32)>, pointer: Pos2) -> Option<(f32, f32)> {
     let mut best: Option<(f32, f32)> = None;
-    let mut prev: Option<(Pos2, i32)> = None;
-    for s in samples {
-        let p = to_screen([s.position.x, s.position.z]);
-        if let Some((a, ta)) = prev {
-            let ab = p - a;
-            let len2 = ab.length_sq();
-            let along = if len2 > 0.0 { ((pointer - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
-            let distance = (a + ab * along).distance(pointer);
-            if best.is_none_or(|(_, d)| distance < d) {
-                best = Some((ta as f32 + along * (s.time_ms - ta) as f32, distance));
-            }
+    let mut prev: Option<(Pos2, f32)> = None;
+    for (p, t) in points {
+        let (a, ta) = prev.unwrap_or((p, t));
+        let ab = p - a;
+        let len2 = ab.length_sq();
+        let along = if len2 > 0.0 { ((pointer - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let distance = (a + ab * along).distance(pointer);
+        if best.is_none_or(|(_, d)| distance < d) {
+            best = Some((ta + along * (t - ta), distance));
         }
-        prev = Some((p, s.time_ms));
+        prev = Some((p, t));
     }
     best
 }
@@ -131,6 +135,13 @@ mod tests {
         let samples: Vec<Sample> = (0..3).map(|i| Sample { time_ms: i * 100, position: Vec3 { x: i as f32 * 10.0, y: 0.0, z: 0.0 }, ..Default::default() }).collect();
         let (t, d) = nearest_on_path(&samples, |w| Pos2::new(w[0], w[1]), Pos2::new(15.0, 3.0)).unwrap();
         assert!((t - 150.0).abs() < 1e-3 && (d - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_line_of_one_point_is_that_point() {
+        let (t, d) = nearest_on_line([(Pos2::new(3.0, 4.0), 250.0)], Pos2::ZERO).unwrap();
+        assert_eq!((t, d), (250.0, 5.0));
+        assert!(nearest_on_line([], Pos2::ZERO).is_none());
     }
 
     #[test]

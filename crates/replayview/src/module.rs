@@ -12,7 +12,7 @@ use glam::{Mat4, Quat, Vec3};
 use tmreplay::gap::{position_at, rotation_at, speed_at};
 use tmreplay::grid::BlockGrid;
 use tmreplay::pedals::{pedal_stretches, Pedal};
-use tmreplay::slides::wheel_slides;
+use tmreplay::slides::{skid_profile, wheel_slides, STADIUM_WHEEL_CONTACTS};
 use tmreplay::track::Channel;
 use tmreplay::{format_race_time, ReplayMap, Sample};
 use tmtools_core::{setting, Module, RenderState, Session, Settings};
@@ -31,12 +31,11 @@ enum CameraMode {
     Overview,
 }
 
-// Where the Stadium car's wheels (FL, FR, RR, RL) touch the ground in car space, as its rig places them; skidmarks
-// use these for cars without a rigged model
-const WHEEL_CONTACTS: [Vec3; 4] = [Vec3::new(0.74, 0.0, 1.78), Vec3::new(-0.74, 0.0, 1.78), Vec3::new(-0.885, 0.0, -1.21), Vec3::new(0.885, 0.0, -1.21)];
 // Skidmarks: tyre width and how far above the road they lie, in world units
 const SKID_WIDTH: f32 = 0.32;
 const SKID_LIFT: f32 = 0.03;
+// The dark edges of a skidmark never thinner than this, so the outline shows from the usual camera distances
+const SKID_EDGE_MIN: f32 = 0.06;
 
 // A run without a vehicle name drives the Stadium car, as the web viewer assumes
 const DEFAULT_VEHICLE: &str = "StadiumCar";
@@ -394,11 +393,12 @@ impl ReplayViewModule {
         let mut lines = Vec::new();
         if let Some(focus) = focus {
             if self.skidmarks {
+                let profile = skid_profile(SKID_EDGE_MIN / SKID_WIDTH);
                 for &run in &runs {
                     let model = self.vehicles.get(&vehicle_name(session, run)).map(|m| m.as_ref());
                     let alpha = if run == focus { 0.85 } else { 0.4 };
                     for path in skid_paths(&session.ghost(run).samples, model, now) {
-                        crate::overlay::ground_strip(&path, SKID_WIDTH, SKID_LIFT, [0.03, 0.03, 0.03, alpha], &mut overlay);
+                        crate::overlay::ground_strip(&path, SKID_WIDTH, SKID_LIFT, [0.03, 0.03, 0.03, alpha], &profile, &mut overlay);
                     }
                 }
             }
@@ -473,7 +473,7 @@ fn racing_lines(session: &Session, runs: &[usize], focus: usize, pedal_colors: b
 fn skid_paths(samples: &[Sample], model: Option<&tmscene::vehicle::VehicleModel>, now: f32) -> Vec<Vec<(Vec3, Vec3)>> {
     let contact = |time_ms: f32, wheel: usize| {
         let (p, q) = car_pose(samples, time_ms)?;
-        let local = model.and_then(|m| m.wheel_contacts(tmscene::vehicle::wheel_state(samples, time_ms).as_ref())[wheel]).unwrap_or(WHEEL_CONTACTS[wheel]);
+        let local = model.and_then(|m| m.wheel_contacts(tmscene::vehicle::wheel_state(samples, time_ms).as_ref())[wheel]).unwrap_or(Vec3::from(STADIUM_WHEEL_CONTACTS[wheel]));
         Some((p + q * local, q * Vec3::Y))
     };
     wheel_slides(samples)
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn skidmarks_run_under_the_sliding_wheel_up_to_the_playhead() {
-        let wheel = WHEEL_CONTACTS[0];
+        let wheel = Vec3::from(STADIUM_WHEEL_CONTACTS[0]);
         // Before the slide starts, nothing
         assert!(skid_paths(&samples(), None, 150.0).is_empty());
         // Partway through, the mark ends under the car at the playhead
