@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use tmreplay::distance::{cumulative_distance, distance_at_time, time_at_distance};
 use tmreplay::format_race_time;
 use tmreplay::gap::{sample_at, speed_at};
+use tmreplay::slides::{slip_angle_deg, WHEEL_NAMES};
 use tmreplay::track::Channel;
 use tmtools_core::{setting, Module, Session, Settings};
 
@@ -19,10 +20,11 @@ enum Graph {
     Pedals,
     Rpm,
     Wheels,
+    Slip,
 }
 
 impl Graph {
-    const ALL: [Graph; 6] = [Graph::Speed, Graph::Gap, Graph::Steering, Graph::Pedals, Graph::Rpm, Graph::Wheels];
+    const ALL: [Graph; 7] = [Graph::Speed, Graph::Gap, Graph::Steering, Graph::Pedals, Graph::Rpm, Graph::Wheels, Graph::Slip];
 
     fn title(self) -> &'static str {
         match self {
@@ -32,6 +34,7 @@ impl Graph {
             Graph::Pedals => "Gas up, brake down",
             Graph::Rpm => "RPM",
             Graph::Wheels => "Wheels sliding; dashed: in the air",
+            Graph::Slip => "Slip angle (\u{b0}, + travelling right of the nose)",
         }
     }
 }
@@ -40,7 +43,7 @@ impl Graph {
 type RunKey = (usize, usize);
 
 pub struct TelemetryModule {
-    shown: [bool; 6],
+    shown: [bool; 7],
     follow: bool,
     /// Plot against distance driven instead of time, so runs line up by where they are on the track
     by_distance: bool,
@@ -51,7 +54,7 @@ pub struct TelemetryModule {
 
 impl Default for TelemetryModule {
     fn default() -> Self {
-        Self { shown: [true, true, true, true, false, false], follow: false, by_distance: false, gaps: HashMap::new(), totals: HashMap::new() }
+        Self { shown: [true, true, true, true, false, false, false], follow: false, by_distance: false, gaps: HashMap::new(), totals: HashMap::new() }
     }
 }
 
@@ -66,7 +69,7 @@ impl Module for TelemetryModule {
     }
 
     fn description(&self) -> &str {
-        "Speed, gap, steering, pedals, RPM, and wheel contact over time for every visible run"
+        "Speed, gap, steering, pedals, RPM, wheel contact, and slip angle over time for every visible run"
     }
 
     fn save_settings(&self, s: &mut Settings) {
@@ -129,6 +132,19 @@ impl Module for TelemetryModule {
         let now_x = x_of(focus, session.playback().time_ms);
         let end_x = if by_distance { focus_totals.last().copied().unwrap_or(1.0) as f64 / 1000.0 } else { session.duration_ms() / 1000.0 };
         let axis_text = move |x: f64| if by_distance { format!("{x:.2} km") } else { format_race_time((x * 1000.0) as i64) };
+        // A run's speed and sliding wheels at a point on the axis, for the slip angle's hover text
+        let slide_detail = |name: &str, x: f64| -> Option<String> {
+            let run = runs.iter().copied().find(|&r| session.runs()[r].label == name)?;
+            let samples = &session.ghost(run).samples;
+            let t = match totals.get(&run_key(session, run)) {
+                Some(t) if by_distance => time_at_distance(samples, t, (x * 1000.0) as f32),
+                _ => (x * 1000.0) as f32,
+            };
+            let s = sample_at(samples, t)?;
+            let wheels: Vec<&str> = (0..4).filter(|w| s.sliding & s.grounded & (1 << w) != 0).map(|w| WHEEL_NAMES[w]).collect();
+            Some(format!("{:.0} km/h\nsliding: {}", s.speed_kmh, if wheels.is_empty() { "none".to_owned() } else { wheels.join(" ") }))
+        };
+        let slide_detail = &slide_detail;
         let mut seek = None;
 
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -136,6 +152,7 @@ impl Module for TelemetryModule {
                 ui.label(egui::RichText::new(graph.title()).strong());
                 // Each axis keeps its own zoom, so switching doesn't carry seconds over as kilometers
                 let link = if by_distance { "telemetry-distance" } else { "telemetry-time" };
+                let slip = *graph == Graph::Slip;
                 let plot = Plot::new(("telemetry", *graph as u8, by_distance))
                     .height(height)
                     .link_axis(link, [true, false])
@@ -149,6 +166,10 @@ impl Module for TelemetryModule {
                             egui_plot::HoverPosition::NearDataPoint { plot_name, position, .. } => (*plot_name, *position),
                             egui_plot::HoverPosition::Elsewhere { position } => ("", *position),
                         };
+                        if slip {
+                            let detail = slide_detail(name, p.x).map_or(String::new(), |d| format!("\n{d}"));
+                            return Some(format!("{name}\n{}\n{:.1}\u{b0}{detail}", axis_text(p.x), p.y));
+                        }
                         Some(format!("{name}\n{}\n{:.3}", axis_text(p.x), p.y))
                     });
                 let follow = self.follow && session.playback().playing;
@@ -206,6 +227,7 @@ impl TelemetryModule {
             let value = match graph {
                 Graph::Speed => speed_at(samples, t).map(f64::from),
                 Graph::Rpm => sample_at(samples, t).map(|s| s.rpm as f64),
+                Graph::Slip => sample_at(samples, t).map(|s| slip_angle_deg(s) as f64),
                 Graph::Steering => track.map(|tr| tr.steer_at(t as i32) as f64),
                 Graph::Pedals => track.map(|tr| {
                     let brake = tr.value_at(Channel::Brake, t as i32);
@@ -271,6 +293,7 @@ impl TelemetryModule {
                     }
                 }
                 Graph::Rpm => plot_ui.line(Line::new(name, sampled(&|s| s.rpm as f64)).color(color).width(width)),
+                Graph::Slip => plot_ui.line(Line::new(name, sampled(&|s| slip_angle_deg(s) as f64)).color(color).width(width)),
                 Graph::Wheels => {
                     plot_ui.line(Line::new(name, sampled(&|s| s.sliding.count_ones() as f64)).color(color).width(width));
                     let air = format!("{name} in the air");

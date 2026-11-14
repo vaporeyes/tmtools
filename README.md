@@ -9,7 +9,7 @@ any tab moves all of them:
   hold statistics, and a hold table that times each press and release against
   a second run at the same spot on the track.
 - **Telemetry Graphs** - speed, gap to the focused run, steering, pedals, RPM,
-  and wheel contact, stacked on one linked time axis.
+  wheel contact, and slip angle, stacked on one linked time axis.
 - **Trajectory Map** - a top-down view of the block grid with racing lines
   colored by speed or by time gained and lost against another run, and
   markers for braking, gas lifts, respawns, checkpoints, and sector splits.
@@ -257,6 +257,12 @@ Plots share their axis and cursor. Steering and pedals are drawn from the
 exact inputs as step lines; the dashed steering line is what the car's
 samples recorded. The gap plot is positive when a run is behind the focused
 run at the same place on the track. Click any plot to seek.
+
+**Slip angle** is how far the car's nose points from where it travels, across
+the car's floor: positive when the car travels to the right of its nose. It
+reads zero below 10 km/h across the floor, where the direction is noise.
+Hovering it also shows the run's speed and which wheels are sliding there,
+which helps find the angle that gains speed in a speed slide.
 
 **X axis** switches between time and distance driven. By distance, runs line
 up by where they are on the track, and a dot on each plot marks where each

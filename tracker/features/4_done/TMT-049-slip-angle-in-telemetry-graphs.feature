@@ -1,6 +1,6 @@
 # id: TMT-049
 # type: feature
-# status: backlog
+# status: done
 
 
 Feature: Slip angle in Telemetry Graphs
@@ -20,5 +20,5 @@ Feature: Slip angle in Telemetry Graphs
     Then I see the angle, speed, and which wheels are sliding
 
 # Subtasks
-- [ ] tmreplay: slip angle per sample from velocity and rotation
-- [ ] Slip angle graph, near zero at low speed so standing still is not noise
+- [x] tmreplay: slip angle per sample from velocity and rotation
+- [x] Slip angle graph, zero below 10 km/h across the car's floor so standing still or falling is not noise
