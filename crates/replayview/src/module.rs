@@ -12,6 +12,7 @@ use glam::{Mat4, Quat, Vec3};
 use tmreplay::gap::{position_at, rotation_at, speed_at};
 use tmreplay::grid::BlockGrid;
 use tmreplay::pedals::{pedal_stretches, Pedal};
+use tmreplay::slides::wheel_slides;
 use tmreplay::track::Channel;
 use tmreplay::{format_race_time, ReplayMap, Sample};
 use tmtools_core::{setting, Module, RenderState, Session, Settings};
@@ -30,6 +31,13 @@ enum CameraMode {
     Overview,
 }
 
+// Where the Stadium car's wheels (FL, FR, RR, RL) touch the ground in car space, as its rig places them; skidmarks
+// use these for cars without a rigged model
+const WHEEL_CONTACTS: [Vec3; 4] = [Vec3::new(0.74, 0.0, 1.78), Vec3::new(-0.74, 0.0, 1.78), Vec3::new(-0.885, 0.0, -1.21), Vec3::new(0.885, 0.0, -1.21)];
+// Skidmarks: tyre width and how far above the road they lie, in world units
+const SKID_WIDTH: f32 = 0.32;
+const SKID_LIFT: f32 = 0.03;
+
 // A run without a vehicle name drives the Stadium car, as the web viewer assumes
 const DEFAULT_VEHICLE: &str = "StadiumCar";
 
@@ -44,6 +52,8 @@ pub struct ReplayViewModule {
     pedal_colors: bool,
     /// Posts at the focused run's checkpoints in the textured view
     show_posts: bool,
+    /// Marks on the ground where wheels slid, up to the playhead
+    skidmarks: bool,
     /// Draw other runs' cars as gray see-through ghosts, and how opaque
     ghosts: bool,
     ghost_opacity: f32,
@@ -77,6 +87,7 @@ impl Default for ReplayViewModule {
             show_lines: true,
             pedal_colors: true,
             show_posts: true,
+            skidmarks: true,
             ghosts: true,
             ghost_opacity: 0.5,
             textured: true,
@@ -124,7 +135,7 @@ impl Module for ReplayViewModule {
             CameraMode::Overview => "overview",
         };
         s.insert("replayview.camera".into(), mode.into());
-        for (key, value) in [("blocks", self.show_blocks), ("lines", self.show_lines), ("pedals", self.pedal_colors), ("posts", self.show_posts), ("textured", self.textured), ("ghosts", self.ghosts)] {
+        for (key, value) in [("blocks", self.show_blocks), ("lines", self.show_lines), ("pedals", self.pedal_colors), ("posts", self.show_posts), ("skidmarks", self.skidmarks), ("textured", self.textured), ("ghosts", self.ghosts)] {
             s.insert(format!("replayview.{key}"), value.to_string());
         }
         s.insert("replayview.ghost_opacity".into(), self.ghost_opacity.to_string());
@@ -145,6 +156,7 @@ impl Module for ReplayViewModule {
         self.show_lines = flag("lines", self.show_lines);
         self.pedal_colors = flag("pedals", self.pedal_colors);
         self.show_posts = flag("posts", self.show_posts);
+        self.skidmarks = flag("skidmarks", self.skidmarks);
         self.textured = flag("textured", self.textured);
         self.ghosts = flag("ghosts", self.ghosts);
         self.ghost_opacity = setting::<f32>(s, "replayview.ghost_opacity").map_or(self.ghost_opacity, |o| o.clamp(0.1, 1.0));
@@ -178,6 +190,7 @@ impl Module for ReplayViewModule {
                     }
                 }
             }
+            ui.checkbox(&mut self.skidmarks, "Skidmarks").on_hover_text("Mark the ground where each wheel slid, up to the playhead");
             if session.assets.is_some() && wgpu.is_some() && self.textured {
                 ui.checkbox(&mut self.show_posts, "Checkpoint posts");
                 ui.checkbox(&mut self.ghosts, "Ghost other cars").on_hover_text("Draw the cars of runs you aren't following gray and see-through");
@@ -248,6 +261,18 @@ impl Module for ReplayViewModule {
                 for pair in points.windows(2) {
                     if let Some(seg) = pr.segment(pair[0], pair[1]) {
                         painter.line_segment(seg, Stroke::new(width, color));
+                    }
+                }
+            }
+        }
+        if self.skidmarks {
+            for &run in &runs {
+                let color = if run == focus { Color32::from_rgba_unmultiplied(205, 210, 220, 150) } else { Color32::from_rgba_unmultiplied(205, 210, 220, 70) };
+                for path in skid_paths(&session.ghost(run).samples, None, now) {
+                    for pair in path.windows(2) {
+                        if let Some(seg) = pr.segment(pair[0].0, pair[1].0) {
+                            painter.line_segment(seg, Stroke::new(1.5, color));
+                        }
                     }
                 }
             }
@@ -368,6 +393,15 @@ impl ReplayViewModule {
         let mut overlay = Vec::new();
         let mut lines = Vec::new();
         if let Some(focus) = focus {
+            if self.skidmarks {
+                for &run in &runs {
+                    let model = self.vehicles.get(&vehicle_name(session, run)).map(|m| m.as_ref());
+                    let alpha = if run == focus { 0.85 } else { 0.4 };
+                    for path in skid_paths(&session.ghost(run).samples, model, now) {
+                        crate::overlay::ground_strip(&path, SKID_WIDTH, SKID_LIFT, [0.03, 0.03, 0.03, alpha], &mut overlay);
+                    }
+                }
+            }
             if self.show_lines {
                 racing_lines(session, &runs, focus, self.pedal_colors, ppp, &mut lines);
             }
@@ -432,6 +466,27 @@ fn racing_lines(session: &Session, runs: &[usize], focus: usize, pedal_colors: b
         let points: Vec<Vec3> = session.ghost(run).samples.iter().map(|s| Vec3::new(s.position.x, s.position.y + 0.15, s.position.z)).collect();
         crate::overlay::screen_line(&points, width * pixels_per_point, color, out);
     }
+}
+
+/// Each wheel slide up to the playhead as a path through the sliding wheel's contact point, every point paired with the
+/// car's up direction there. A slide still going at the playhead ends at the car.
+fn skid_paths(samples: &[Sample], model: Option<&tmscene::vehicle::VehicleModel>, now: f32) -> Vec<Vec<(Vec3, Vec3)>> {
+    let contact = |time_ms: f32, wheel: usize| {
+        let (p, q) = car_pose(samples, time_ms)?;
+        let local = model.and_then(|m| m.wheel_contacts(tmscene::vehicle::wheel_state(samples, time_ms).as_ref())[wheel]).unwrap_or(WHEEL_CONTACTS[wheel]);
+        Some((p + q * local, q * Vec3::Y))
+    };
+    wheel_slides(samples)
+        .into_iter()
+        .filter_map(|slide| {
+            let mut times: Vec<f32> = samples[slide.start..=slide.end].iter().map(|s| s.time_ms as f32).take_while(|&t| t <= now).collect();
+            if !times.is_empty() && samples[slide.end].time_ms as f32 > now {
+                times.push(now);
+            }
+            let path: Vec<(Vec3, Vec3)> = times.into_iter().filter_map(|t| contact(t, slide.wheel)).collect();
+            (path.len() >= 2).then_some(path)
+        })
+        .collect()
 }
 
 /// Yellow posts where the focused run took each checkpoint, as the web viewer marks them
@@ -535,4 +590,39 @@ fn hud(painter: &egui::Painter, rect: Rect, session: &Session, focus: usize, now
     key(origin + Vec2::new(-27.0, 27.0), track.value_at(Channel::Left, tick), Color32::from_rgb(255, 210, 63), "\u{25C0}");
     key(origin + Vec2::new(0.0, 27.0), track.value_at(Channel::Brake, tick), Color32::from_rgb(229, 72, 77), "\u{25BC}");
     key(origin + Vec2::new(27.0, 27.0), track.value_at(Channel::Right, tick), Color32::from_rgb(255, 210, 63), "\u{25B6}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A car driving along +x at 1 unit per 100 ms, its front-left wheel sliding on the ground from 0.2 s to 0.5 s
+    fn samples() -> Vec<Sample> {
+        (0..=8)
+            .map(|i| Sample {
+                time_ms: i * 100,
+                position: tmreplay::Vec3 { x: i as f32, y: 0.0, z: 0.0 },
+                rotation: tmreplay::Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 },
+                sliding: if (2..=5).contains(&i) { 0b0001 } else { 0 },
+                grounded: 0b1111,
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn skidmarks_run_under_the_sliding_wheel_up_to_the_playhead() {
+        let wheel = WHEEL_CONTACTS[0];
+        // Before the slide starts, nothing
+        assert!(skid_paths(&samples(), None, 150.0).is_empty());
+        // Partway through, the mark ends under the car at the playhead
+        let paths = skid_paths(&samples(), None, 350.0);
+        assert_eq!(paths.len(), 1);
+        let xs: Vec<f32> = paths[0].iter().map(|(p, _)| p.x - wheel.x).collect();
+        assert!(xs.len() == 3 && xs.iter().zip([2.0, 3.0, 3.5]).all(|(x, want)| (x - want).abs() < 1e-5), "{xs:?}");
+        assert!(paths[0].iter().all(|(p, up)| (p.z - wheel.z).abs() < 1e-6 && *up == Vec3::Y));
+        // After it, the whole slide
+        let done = skid_paths(&samples(), None, 800.0);
+        assert_eq!(done[0].len(), 4);
+    }
 }

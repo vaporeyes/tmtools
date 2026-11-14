@@ -49,6 +49,10 @@ struct Joint {
     rest_position: Vec3,
     /// Rotation about Y, then X, then Z
     rest_euler: (f32, f32, f32),
+    /// The car-space transform of the node it hangs from
+    parent: Mat4,
+    /// For a wheel, how far its mesh reaches from the axle: the tyre's radius
+    radius: f32,
 }
 
 impl Joint {
@@ -130,7 +134,7 @@ impl VehicleModel {
                     names.push(node.name.clone());
                     let rest = local_matrix(node);
                     let (_, rotation, position) = rest.to_scale_rotation_translation();
-                    self.joints.push(Joint { kind, rest_position: position, rest_euler: rotation.to_euler(EulerRot::YXZ) });
+                    self.joints.push(Joint { kind, rest_position: position, rest_euler: rotation.to_euler(EulerRot::YXZ), parent: world, radius: 0.0 });
                     Link::Joint { index: self.joints.len() - 1, before: world, after: Mat4::IDENTITY }
                 }
                 None => Link::Fixed(world * local_matrix(node)),
@@ -139,6 +143,14 @@ impl VehicleModel {
         };
 
         if let Some(visual) = &node.visual {
+            if let Link::Joint { index, after, .. } = &link {
+                let joint = &mut self.joints[*index];
+                if joint.kind.wheel {
+                    // Wheels spin about X, so the axle's distance is in Y and Z
+                    let reach = visual.positions.iter().map(|&p| after.transform_point3(Vec3::from(p))).map(|v| v.y.hypot(v.z)).fold(0.0, f32::max);
+                    joint.radius = joint.radius.max(reach);
+                }
+            }
             let rest = self.place(&link, None);
             self.parts.push(DrawPart {
                 surface: surface(&visual.material_name, materials, None),
@@ -171,6 +183,16 @@ impl VehicleModel {
     /// Each part's transform in car space for this wheel state, in the order of `parts`
     pub fn part_matrices(&self, state: Option<&WheelState>) -> Vec<Mat4> {
         self.links.iter().map(|link| self.place(link, state)).collect()
+    }
+
+    /// Where each wheel (FL, FR, RR, RL) touches the ground in car space: below its hub by the tyre's radius, following
+    /// the suspension. None for a wheel the rig lacks
+    pub fn wheel_contacts(&self, state: Option<&WheelState>) -> [Option<Vec3>; 4] {
+        std::array::from_fn(|corner| {
+            let joint = self.joints.iter().find(|j| j.kind.wheel && j.kind.corner == corner)?;
+            let local = state.map_or_else(|| joint.rest(), |s| joint.local(s));
+            Some(joint.parent.transform_point3(local.w_axis.truncate()) - Vec3::Y * joint.radius)
+        })
     }
 
     /// How many nodes the rig animates
@@ -216,6 +238,20 @@ mod tests {
         // YXZ order: spinning a quarter turn about X takes +Y to +Z, then steering a quarter turn about Y takes +Z to +X
         let up = m.transform_vector3(Vec3::Y);
         assert!((up - Vec3::X).length() < 1e-5, "{up}");
+    }
+
+    #[test]
+    fn wheels_touch_the_ground_a_tyre_radius_below_the_hub() {
+        // A tyre mesh reaching 0.35 from its axle, under a front-left wheel at (0.7, 0.35, 1.8)
+        let mut root = car();
+        root.children[1].children[0].visual.as_mut().unwrap().positions = vec![[0.1, 0.35, 0.0], [-0.1, 0.0, -0.35], [0.0, -0.2, 0.2]];
+        let model = VehicleModel::from_solid(&root, &HashMap::new());
+        let rest = model.wheel_contacts(None);
+        assert!((rest[FL].unwrap() - Vec3::new(0.7, 0.0, 1.8)).length() < 1e-6, "{:?}", rest[FL]);
+        assert_eq!(rest[FR], None);
+        // The suspension lowers the contact with the hub; spin and steer don't move it
+        let state = WheelState { spin: [1.0; 4], steer: 0.4, dampen: [0.1; 4] };
+        assert!((model.wheel_contacts(Some(&state))[FL].unwrap() - Vec3::new(0.7, -0.1, 1.8)).length() < 1e-6);
     }
 
     #[test]

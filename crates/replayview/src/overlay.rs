@@ -1,5 +1,5 @@
-// ABOUTME: Geometry drawn over the map: racing lines as quads the shader widens to a fixed pixel width, and upright
-// ABOUTME: posts at the focused run's checkpoints as colored triangles, shaded a little per side so they read as solid.
+// ABOUTME: Geometry drawn over the map: racing lines as quads the shader widens to a fixed pixel width, skidmarks as
+// ABOUTME: strips on the ground, and upright posts at the focused run's checkpoints, shaded a little per side.
 
 use crate::gpu::{ColorVertex, LineVertex};
 use glam::Vec3;
@@ -20,6 +20,31 @@ pub fn screen_line(points: &[Vec3], width_px: f32, color: [f32; 4], out: &mut Ve
         let corner = |position, other, side: f32| LineVertex { position, other, params: [side, width_px], color };
         let (a_left, a_right, b_left, b_right) = (corner(a, b, 1.0), corner(a, b, -1.0), corner(b, a, -1.0), corner(b, a, 1.0));
         out.extend([a_left, a_right, b_left, a_right, b_right, b_left]);
+    }
+}
+
+/// A strip on the ground through the points (each a point and the up direction there), width units across and lifted
+/// a little along up. Each point's sides face across the path through it, so neighboring quads share edges and the
+/// strip blends evenly.
+pub fn ground_strip(points: &[(Vec3, Vec3)], width: f32, lift: f32, color: [f32; 4], out: &mut Vec<ColorVertex>) {
+    let n = points.len();
+    let sides: Vec<(Vec3, Vec3)> = (0..n)
+        .map(|i| {
+            let (p, up) = points[i];
+            let along = points[(i + 1).min(n - 1)].0 - points[i.saturating_sub(1)].0;
+            let side = along.cross(up).normalize_or_zero() * (width / 2.0);
+            let center = p + up * lift;
+            (center - side, center + side)
+        })
+        .collect();
+    for i in 1..n {
+        if points[i].0 == points[i - 1].0 {
+            continue;
+        }
+        let ((a_left, a_right), (b_left, b_right)) = (sides[i - 1], sides[i]);
+        for corner in [a_left, a_right, b_right, a_left, b_right, b_left] {
+            out.push(ColorVertex { position: corner.to_array(), color });
+        }
     }
 }
 
@@ -53,6 +78,21 @@ mod tests {
         // Repeated points add nothing
         let mut none = Vec::new();
         screen_line(&[Vec3::ONE, Vec3::ONE], 3.0, [1.0; 4], &mut none);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn ground_strips_lie_flat_and_span_their_width() {
+        let mut out = Vec::new();
+        let flat = |x: f32| (Vec3::new(x, 1.0, 0.0), Vec3::Y);
+        ground_strip(&[flat(0.0), flat(1.0), flat(1.0), flat(3.0)], 0.4, 0.05, [0.0, 0.0, 0.0, 0.5], &mut out);
+        // Two quads: the repeated point adds none
+        assert_eq!(out.len(), 12);
+        assert!(out.iter().all(|v| (v.position[1] - 1.05).abs() < 1e-6));
+        let (lo, hi) = out.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v.position[2]), hi.max(v.position[2])));
+        assert!((lo + 0.2).abs() < 1e-6 && (hi - 0.2).abs() < 1e-6, "{lo} {hi}");
+        let mut none = Vec::new();
+        ground_strip(&[flat(0.0)], 0.4, 0.0, [1.0; 4], &mut none);
         assert!(none.is_empty());
     }
 

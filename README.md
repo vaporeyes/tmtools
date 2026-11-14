@@ -355,6 +355,12 @@ checkpoint; both can be switched off. The cars of runs you aren't following
 are drawn as gray see-through ghosts, as the web viewer does (**Ghost other
 cars**, with a slider for how opaque).
 
+**Skidmarks** marks the ground under each wheel wherever it slid while
+touching the ground, from the start of the run up to the playhead, so speed
+slides and drifts show where they began and ended. Each mark is a tyre wide
+and follows the wheel's contact point through the suspension; other runs'
+marks are fainter, and the wireframe view draws them as thin light lines.
+
 **Chase** uses each vehicle's own chase camera settings from the export;
 **Orbit car** and **Overview** turn with a drag and zoom with the wheel. The
 HUD shows time, speed, and the arrow keys lit to the share held.
