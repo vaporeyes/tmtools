@@ -331,6 +331,15 @@ steered (one hold, taps with the share held, or the analog peak). Click the
 start or the slowest point to jump there; filter by braking and left or
 right turns.
 
+**Slides** lists the focused run's slides: a slide lasts while any wheel
+slides on the ground, and grips shorter than 0.25 s don't end it. Each row
+shows when it starts, how long it lasts, which wheels slid, the speed going
+in and coming out and the change, and the largest slip angle and when.
+Slides that came out faster are marked **speed slide**. The last column is
+the time lost (+) or gained (-) over the slide against the run picked in
+**Compare with**, in thousandths. Sort by time, speed gained, length, or slip
+angle; click the start or the peak slip to jump there.
+
 **Export the focused run** saves, through a file dialog:
 
 - **Inputs CSV** - every recorded input event: `time_ms`, `tick`, `input`,
@@ -342,6 +351,9 @@ right turns.
 - **Telemetry CSV** - one row per sample: position, speed, gas, brake, and
   steering as the car recorded them, RPM, turbo, and how many wheels slide and
   touch the ground.
+- **Slides CSV** - one row per slide: start and end times, length, wheels,
+  entry and exit speed and the change, peak slip angle and when, and whether
+  it gained speed.
 
 ## Replay Viewer
 

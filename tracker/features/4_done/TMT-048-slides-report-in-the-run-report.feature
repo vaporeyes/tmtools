@@ -1,6 +1,6 @@
 # id: TMT-048
 # type: feature
-# status: backlog
+# status: done
 
 
 Feature: Slides report in the Run Report
@@ -26,7 +26,7 @@ Feature: Slides report in the Run Report
     Then the table shows the time gained or lost against that run over the slide
 
 # Subtasks
-- [ ] Reuse tmreplay::slides from TMT-046, merging per-wheel segments into slides
-- [ ] Slip angle from velocity against the car's heading
-- [ ] Table with sorting and click-to-seek
-- [ ] Include slides in the Run Report export
+- [x] tmreplay::slides::slides merges sliding samples (any wheel, grips under 0.25 s) into slides
+- [x] Slip angle from velocity against the car's heading (from TMT-049)
+- [x] Table with sorting and click-to-seek
+- [x] Include slides in the Run Report export (Slides CSV)

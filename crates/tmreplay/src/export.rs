@@ -1,7 +1,8 @@
-// ABOUTME: Exports for other tools: a run's input events as CSV, its inputs as a TMInterface-style TAS script, and its
-// ABOUTME: samples (position, speed, pedals, steering, RPM, wheel contact) as CSV.
+// ABOUTME: Exports for other tools: a run's input events as CSV, its inputs as a TMInterface-style TAS script, its
+// ABOUTME: samples (position, speed, pedals, steering, RPM, wheel contact) as CSV, and its slides as CSV.
 
 use crate::model::{Input, InputValue, Sample};
+use crate::slides::Slide;
 use crate::track::{Channel, InputTrack, TICK_MS};
 use std::fmt::Write;
 
@@ -92,6 +93,29 @@ pub fn telemetry_csv(samples: &[Sample]) -> String {
     out
 }
 
+/// One row per slide: when, how long, which wheels, speeds in and out, the peak slip angle and when, and whether it
+/// gained speed
+pub fn slides_csv(slides: &[Slide]) -> String {
+    let mut out = String::from("start_ms,end_ms,length_ms,wheels,entry_kmh,exit_kmh,speed_change_kmh,peak_slip_deg,peak_slip_at_ms,speed_slide\n");
+    for s in slides {
+        let _ = writeln!(
+            out,
+            "{},{},{},{},{:.2},{:.2},{:.2},{:.1},{},{}",
+            s.start_ms,
+            s.end_ms,
+            s.span_ms(),
+            s.wheel_names(),
+            s.entry_kmh,
+            s.exit_kmh,
+            s.speed_change_kmh(),
+            s.peak_slip_deg,
+            s.peak_slip_at_ms,
+            s.is_speed_slide() as u8
+        );
+    }
+    out
+}
+
 /// A file name part made of letters, digits, and dashes, from formatted player or map names
 pub fn file_stem(text: &str) -> String {
     let plain = crate::strip_formatting(text);
@@ -149,6 +173,14 @@ mod tests {
         let csv = telemetry_csv(&[s]);
         assert_eq!(csv.lines().count(), 2);
         assert_eq!(csv.lines().nth(1).unwrap(), "100,1.000,2.000,3.000,57.50,1.000,0.000,0.000,0,0.000,2,4");
+    }
+
+    #[test]
+    fn slides_have_one_row_each() {
+        let slide = Slide { start_ms: 100, end_ms: 500, wheels: 0b1100, entry_kmh: 200.0, exit_kmh: 203.5, peak_slip_deg: -12.34, peak_slip_at_ms: 300 };
+        let csv = slides_csv(&[slide]);
+        assert_eq!(csv.lines().count(), 2);
+        assert_eq!(csv.lines().nth(1).unwrap(), "100,500,400,RR RL,200.00,203.50,3.50,-12.3,300,1");
     }
 
     #[test]

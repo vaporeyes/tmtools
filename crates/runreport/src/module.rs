@@ -1,9 +1,11 @@
-// ABOUTME: RunReportModule UI: the sector table for the focused run's map, the focused run's braking zones and turns
-// ABOUTME: (every row jumps the clock there), and saving its inputs, a TAS script, or its telemetry to files.
+// ABOUTME: RunReportModule UI: the sector table for the focused run's map, the focused run's braking zones, turns, and
+// ABOUTME: slides (every row jumps the clock there), and saving its inputs, a TAS script, telemetry, or slides to files.
 
 use egui::{Color32, RichText};
 use tmreplay::format_race_time;
 use tmreplay::report::{events, EventKind};
+use tmreplay::gap::live_gap_ms;
+use tmreplay::slides::{slides, SLIDE_MERGE_MS};
 use tmreplay::sectors::{best_sectors, boundaries, boundary_times, sector_colors, sector_durations, Boundary, SectorColor};
 use tmtools_core::{color_swatch, setting, Module, RenderState, Session, Settings};
 
@@ -29,12 +31,26 @@ pub struct RunReportModule {
     shown: [bool; 3],
     /// What the last export did
     export_status: Option<String>,
+    slide_sort: SlideSort,
+    /// The run slides are timed against; the first other run on the map when unset or gone
+    slide_reference: Option<usize>,
 }
 
 impl Default for RunReportModule {
     fn default() -> Self {
-        Self { shown: [true; 3], export_status: None }
+        Self { shown: [true; 3], export_status: None, slide_sort: SlideSort::Time, slide_reference: None }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlideSort {
+    Time,
+    /// Most speed gained first
+    Gain,
+    /// Longest first
+    Length,
+    /// Largest slip angle first, either way
+    Slip,
 }
 
 #[derive(Clone, Copy)]
@@ -42,6 +58,7 @@ enum Export {
     InputsCsv,
     TasScript,
     TelemetryCsv,
+    SlidesCsv,
 }
 
 impl Module for RunReportModule {
@@ -50,7 +67,7 @@ impl Module for RunReportModule {
     }
 
     fn description(&self) -> &str {
-        "Sector times with the theoretical best, every braking zone and turn, and exports of the focused run"
+        "Sector times with the theoretical best, every braking zone, turn, and slide, and exports of the focused run"
     }
 
     fn save_settings(&self, s: &mut Settings) {
@@ -80,7 +97,9 @@ impl Module for RunReportModule {
                 let sector = sector_table(ui, session, focus);
                 ui.add_space(16.0);
                 let event = self.event_table(ui, session, focus);
-                sector.or(event)
+                ui.add_space(16.0);
+                let slide = self.slide_table(ui, session, focus);
+                sector.or(event).or(slide)
             })
             .inner;
         if let Some(t) = seek {
@@ -104,6 +123,9 @@ impl RunReportModule {
             }
             if ui.button("Telemetry CSV...").on_hover_text("One row per sample: position, speed, pedals, steering, RPM, wheel contact").clicked() {
                 chosen = Some(Export::TelemetryCsv);
+            }
+            if ui.button("Slides CSV...").on_hover_text("One row per slide: times, wheels, speeds in and out, peak slip angle").clicked() {
+                chosen = Some(Export::SlidesCsv);
             }
             if let Some(kind) = chosen {
                 self.export_status = Some(save(session, focus, kind));
@@ -170,6 +192,94 @@ impl RunReportModule {
         ui.label(RichText::new("Speeds in km/h.").small().weak());
         seek
     }
+
+    /// The focused run's slides, with the time gained or lost against another run over each; returns a time to seek to
+    /// when a row's start or peak is clicked
+    fn slide_table(&mut self, ui: &mut egui::Ui, session: &Session, focus: usize) -> Option<f32> {
+        ui.heading("Slides");
+        ui.label(
+            RichText::new(format!(
+                "A slide lasts while any wheel slides on the ground; grips shorter than {:.2} s don't end it. A speed slide comes out faster than it went in. Slip angle is + when the car travels right of its nose.",
+                SLIDE_MERGE_MS as f32 / 1000.0
+            ))
+            .small()
+            .weak(),
+        );
+        let samples = &session.ghost(focus).samples;
+        let mut found = slides(samples);
+        if found.is_empty() {
+            ui.label("The focused run never slid.");
+            return None;
+        }
+        let others: Vec<usize> = session.runs_on_map_of(focus).into_iter().filter(|&r| r != focus).collect();
+        let reference = |chosen: Option<usize>| chosen.filter(|r| others.contains(r)).or(others.first().copied());
+        ui.horizontal(|ui| {
+            ui.label("Sort by");
+            for (sort, label) in [(SlideSort::Time, "Time"), (SlideSort::Gain, "Speed gained"), (SlideSort::Length, "Length"), (SlideSort::Slip, "Slip angle")] {
+                ui.selectable_value(&mut self.slide_sort, sort, label);
+            }
+            if let Some(current) = reference(self.slide_reference) {
+                ui.separator();
+                ui.label("Compare with");
+                egui::ComboBox::from_id_salt("runreport-slide-reference").selected_text(&session.runs()[current].label).show_ui(ui, |ui| {
+                    for &r in &others {
+                        if ui.selectable_label(r == current, &session.runs()[r].label).clicked() {
+                            self.slide_reference = Some(r);
+                        }
+                    }
+                });
+            }
+        });
+        let reference = reference(self.slide_reference);
+        match self.slide_sort {
+            SlideSort::Time => {}
+            SlideSort::Gain => found.sort_by(|a, b| b.speed_change_kmh().total_cmp(&a.speed_change_kmh())),
+            SlideSort::Length => found.sort_by_key(|s| std::cmp::Reverse(s.span_ms())),
+            SlideSort::Slip => found.sort_by(|a, b| b.peak_slip_deg.abs().total_cmp(&a.peak_slip_deg.abs())),
+        }
+        let gained = found.iter().filter(|s| s.is_speed_slide()).count();
+        ui.label(format!("{} slides, {gained} gained speed", found.len()));
+
+        let now = session.tick_ms();
+        let mut seek = None;
+        let vs = reference.map(|r| format!("vs {}", session.runs()[r].label));
+        egui::Grid::new("runreport-slides").striped(true).num_columns(9).show(ui, |ui| {
+            for header in ["Start", "Length", "Wheels", "Entry", "Exit", "Change", "Peak slip", "", vs.as_deref().unwrap_or("")] {
+                ui.strong(header);
+            }
+            ui.end_row();
+            for s in &found {
+                let current = s.start_ms <= now && now < s.end_ms.max(s.start_ms + 1);
+                let start = RichText::new(format_race_time(s.start_ms as i64));
+                if ui.link(if current { start.strong() } else { start }).on_hover_text("Jump to the start of this slide").clicked() {
+                    seek = Some(s.start_ms as f32);
+                }
+                ui.label(seconds(s.span_ms() as f32));
+                ui.label(s.wheel_names());
+                ui.label(format!("{:.0}", s.entry_kmh));
+                ui.label(format!("{:.0}", s.exit_kmh));
+                let change = s.speed_change_kmh();
+                ui.colored_label(if change > 0.0 { FASTER } else { BRAKE }, format!("{change:+.1}"));
+                if ui.link(format!("{:+.1}\u{b0} at {}", s.peak_slip_deg, format_race_time(s.peak_slip_at_ms as i64))).on_hover_text("Jump to the largest slip angle").clicked() {
+                    seek = Some(s.peak_slip_at_ms as f32);
+                }
+                ui.label(if s.is_speed_slide() { RichText::new("speed slide").color(FASTER) } else { RichText::new("") });
+                // The reference's gap at the focused car's spot shrinks while the focused run loses time
+                let lost = reference.and_then(|r| {
+                    let other = &session.ghost(r).samples;
+                    Some(live_gap_ms(samples, s.start_ms as f32, other)? - live_gap_ms(samples, s.end_ms as f32, other)?)
+                });
+                match lost {
+                    // Thousandths: a short slide moves the gap by a few milliseconds
+                    Some(ms) => ui.colored_label(if ms > 0.0 { BRAKE } else { FASTER }, format!("{:+.3}", ms / 1000.0)).on_hover_text("Time lost (+) or gained (-) over the slide"),
+                    None => ui.label("-"),
+                };
+                ui.end_row();
+            }
+        });
+        ui.label(RichText::new("Speeds in km/h.").small().weak());
+        seek
+    }
 }
 
 /// The browser build has no way to save files yet
@@ -189,6 +299,7 @@ fn save(session: &Session, focus: usize, kind: Export) -> String {
         Export::InputsCsv => ("inputs", "csv", "CSV"),
         Export::TasScript => ("inputs", "txt", "TAS script"),
         Export::TelemetryCsv => ("telemetry", "csv", "CSV"),
+        Export::SlidesCsv => ("slides", "csv", "CSV"),
     };
     let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}-{suffix}.{extension}")).add_filter(filter, &[extension]).save_file() else {
         return "Export cancelled.".into();
@@ -201,6 +312,7 @@ fn save(session: &Session, focus: usize, kind: Export) -> String {
         }
         (Export::TasScript, None) => return "This run has no inputs to export.".into(),
         (Export::TelemetryCsv, _) => tmreplay::export::telemetry_csv(&ghost.samples),
+        (Export::SlidesCsv, _) => tmreplay::export::slides_csv(&slides(&ghost.samples)),
     };
     match std::fs::write(&path, content) {
         Ok(()) => format!("Saved {}", path.display()),

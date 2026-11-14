@@ -1,5 +1,5 @@
-// ABOUTME: Where each wheel slid on the ground (runs of samples whose sliding and grounded bits are both set for it), and
-// ABOUTME: the slip angle: how far the car's nose points from where it travels, the measure of a speed slide.
+// ABOUTME: Where each wheel slid on the ground, the car's slides (any wheel sliding, short grips merged) with their speeds
+// ABOUTME: and peak slip angle, and the slip angle itself: how far the nose points from where the car travels.
 
 use crate::Sample;
 
@@ -36,6 +36,74 @@ pub fn wheel_slides(samples: &[Sample]) -> Vec<WheelSlide> {
         }
     }
     slides
+}
+
+/// Sliding samples less than this apart belong to one slide, so a wheel catching grip for a moment doesn't split it
+pub const SLIDE_MERGE_MS: i32 = 250;
+
+/// The car sliding: from the first sample with a wheel sliding on the ground to the first sample after its last one
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slide {
+    pub start_ms: i32,
+    /// When every wheel was seen gripping again, or the last sample
+    pub end_ms: i32,
+    /// Every wheel that slid on the ground during it, as Sample's masks
+    pub wheels: u8,
+    pub entry_kmh: f32,
+    pub exit_kmh: f32,
+    /// The slip angle furthest from zero, signed as slip_angle_deg, and when
+    pub peak_slip_deg: f32,
+    pub peak_slip_at_ms: i32,
+}
+
+impl Slide {
+    pub fn span_ms(&self) -> i32 {
+        self.end_ms - self.start_ms
+    }
+
+    /// Positive when the car came out faster than it went in
+    pub fn speed_change_kmh(&self) -> f32 {
+        self.exit_kmh - self.entry_kmh
+    }
+
+    /// A slide that gained speed
+    pub fn is_speed_slide(&self) -> bool {
+        self.speed_change_kmh() > 0.0
+    }
+
+    /// "FL FR" for the wheels that slid
+    pub fn wheel_names(&self) -> String {
+        (0..4).filter(|w| self.wheels & (1 << w) != 0).map(|w| WHEEL_NAMES[w]).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// The run's slides in time order
+pub fn slides(samples: &[Sample]) -> Vec<Slide> {
+    // Sample index ranges with a wheel sliding on the ground, merged across short gaps
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (i, s) in samples.iter().enumerate().filter(|(_, s)| s.sliding & s.grounded != 0) {
+        match ranges.last_mut() {
+            Some(r) if s.time_ms - samples[r.1].time_ms < SLIDE_MERGE_MS => r.1 = i,
+            _ => ranges.push((i, i)),
+        }
+    }
+    ranges
+        .into_iter()
+        .map(|(first, last)| {
+            let after = (last + 1).min(samples.len() - 1);
+            let during = &samples[first..=last];
+            let peak = during.iter().max_by(|a, b| slip_angle_deg(a).abs().total_cmp(&slip_angle_deg(b).abs())).expect("ranges are never empty");
+            Slide {
+                start_ms: samples[first].time_ms,
+                end_ms: samples[after].time_ms,
+                wheels: during.iter().fold(0, |w, s| w | (s.sliding & s.grounded)),
+                entry_kmh: samples[first].speed_kmh,
+                exit_kmh: samples[after].speed_kmh,
+                peak_slip_deg: slip_angle_deg(peak),
+                peak_slip_at_ms: peak.time_ms,
+            }
+        })
+        .collect()
 }
 
 /// Wheel names in mask order, for labels
@@ -96,8 +164,32 @@ mod tests {
     }
 
     #[test]
+    fn slides_merge_short_grips_and_end_when_the_car_grips_again() {
+        // 100 ms apart, speeding up 10 km/h a sample. FL slides at 1 and 2, RR at 4 (one gripping sample between merges);
+        // then grip from 5 to 7 splits off RL's slide at 8, which runs to the end
+        let speeding = |i: i32, sliding: u8| Sample { time_ms: i * 100, speed_kmh: 100.0 + i as f32 * 10.0, sliding, grounded: 0b1111, ..Default::default() };
+        let masks = [0, 0b0001, 0b0001, 0, 0b0100, 0, 0, 0, 0b1000];
+        let samples: Vec<Sample> = masks.iter().enumerate().map(|(i, &m)| speeding(i as i32, m)).collect();
+        let found = slides(&samples);
+        assert_eq!(found.len(), 2);
+        let first = &found[0];
+        assert_eq!((first.start_ms, first.end_ms, first.span_ms(), first.wheel_names()), (100, 500, 400, "FL RR".to_owned()));
+        assert_eq!((first.entry_kmh, first.exit_kmh, first.is_speed_slide()), (110.0, 150.0, true));
+        assert_eq!((found[1].start_ms, found[1].end_ms, found[1].wheel_names()), (800, 800, "RL".to_owned()));
+    }
+
+    #[test]
+    fn a_slide_reports_its_largest_slip_angle_with_its_sign() {
+        let straight = crate::Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+        let at = |t: i32, v: [f32; 3]| Sample { time_ms: t, sliding: 0b0011, grounded: 0b1111, ..moving(v, straight) };
+        let found = slides(&[at(0, [-5.0, 0.0, 30.0]), at(100, [20.0, 0.0, 20.0]), at(200, [-10.0, 0.0, 30.0])]);
+        assert!((found[0].peak_slip_deg + 45.0).abs() < 1e-4 && found[0].peak_slip_at_ms == 100, "{:?}", found[0]);
+    }
+
+    #[test]
     fn nothing_slides_without_samples_or_grip_loss() {
         assert!(wheel_slides(&[]).is_empty());
+        assert!(slides(&[]).is_empty());
         assert!(wheel_slides(&[sample(0, 0b1111), sample(0b1111, 0)]).is_empty());
     }
 }
