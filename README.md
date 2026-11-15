@@ -79,6 +79,7 @@ tmtools/
     runcompare/     Run Compare module
     gbxinspect/     Gbx Inspector module
     mapedit/        Map Editor module
+    tmstandings/    tmstandings command: TMX standings for a replay folder
     tmtools-app/    eframe shell: tabs, run list, playback bar
 ```
 
@@ -460,6 +461,38 @@ game asks for coppers to edit it. In the app, the Map Editor's **Generate**
 menu does the same from a replay folder you choose, and opens the track for
 editing; with no replay open, the Replay Viewer shows a loaded map file on
 its own in 3D.
+
+## TMX standings
+
+`tmstandings` reads a folder of replays, searched recursively, and keeps the
+fastest finished run for each map. It finds each map on
+[TMNF-X](https://tmnf.exchange) by its UID and reports where that time would
+place on the track's TMX leaderboard, along with the world record, the gap to
+it, and the run's checkpoint times.
+
+```bash
+cargo run --release -p tmstandings -- <replay folder>
+cargo run --release -p tmstandings -- <replay folder> --csv > standings.csv
+```
+
+Only ranked TMX replays count. TMX ranks equal times by upload order, so a
+time equal to a ranked one places after it, and the row also shows the place
+it ties: `2 (ties 1)` matches the record, which is often your own run already
+uploaded (`tied_place` in CSV and JSON). `--json` writes JSON instead of a
+table; CSV and JSON keep times in milliseconds.
+
+The tool is gentle on TMX. It looks up UIDs 50 at a time, sends one request
+per second, and pages a leaderboard only until it passes your time. Answers
+are cached in the user cache folder (`tmtools/tmx`, under
+`~/Library/Caches` on macOS), so a rerun only asks about new tracks and
+stale leaderboards. A found TMX id is kept for good; "not on TMX" and
+leaderboards are fetched again after `--max-age-hours` (default 168, a
+week).
+Timeouts, connection errors, and busy answers (429 and 5xx) are retried
+twice, after 5 then 15 seconds or as long as TMX asks (up to 2 minutes). A
+track that still fails is marked "not checked" and the run goes on; after 3
+failures in a row the tool stops asking TMX, and the tracks left show why.
+A rerun picks up where it stopped.
 
 ## Testing
 

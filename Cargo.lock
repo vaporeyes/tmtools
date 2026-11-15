@@ -3166,6 +3166,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tmstandings"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "serde",
+ "serde_json",
+ "tmreplay",
+ "ureq",
+]
+
+[[package]]
 name = "tmtools-app"
 version = "0.1.0"
 dependencies = [

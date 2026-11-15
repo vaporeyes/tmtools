@@ -1,0 +1,14 @@
+# ABOUTME: tmstandings crate: reads a folder of TMF replays, finds each track on TMNF-X, and reports where the best local
+# ABOUTME: time would place on the TMX leaderboard, caching TMX answers on disk. Used by the tmstandings command.
+[package]
+name = "tmstandings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tmreplay = { path = "../tmreplay" }
+ureq = "2"
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
