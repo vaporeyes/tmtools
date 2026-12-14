@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn refuses_a_map_size_outside_the_block_grid() {
         let store = AssetStore::fetched();
-        for size in [[100_000, 32, 100_000], [32, 256, 32], [-1, 32, 32]] {
+        for size in [[100_000, 32, 100_000], [100_000, 40, 100_000], [32, 256, 32], [-1, 32, 32]] {
             assert!(matches!(build_map(&store, &map("Stadium", size, &[1])), Ok(None)), "size {size:?}");
         }
     }

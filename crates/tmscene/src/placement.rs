@@ -49,15 +49,15 @@ struct Candidate {
     source: Option<usize>,
 }
 
-/// Block coordinates are u8, so no real map is larger than this on any axis
-pub const MAX_MAP_SIZE: i32 = 255;
+/// Keeps sizes within what u8 block coordinates address; real maps are at most 45 across
+const MAX_MAP_SIZE: i32 = 255;
 
 /// Whether a map size fits the block grid; a crafted size outside it would make per-cell work run away
 pub fn is_valid_map_size(size: [i32; 3]) -> bool {
     size.iter().all(|s| (0..=MAX_MAP_SIZE).contains(s))
 }
 
-/// An empty plan for a size outside the block grid
+/// The map's blocks grouped by variant and placed in world space; an empty plan for a size outside the block grid
 pub fn plan_blocks(size: [i32; 3], blocks: &[MapBlock], block_infos: &[BlockInfo], grid: GridOptions) -> BlockPlan {
     if !is_valid_map_size(size) {
         return BlockPlan::default();
