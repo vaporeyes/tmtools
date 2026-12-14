@@ -145,8 +145,9 @@ pub fn read_old_sample_data(r: &mut Reader) -> Result<SampleData> {
 
 fn read_car(data: &[u8], version: i32) -> Result<RawCar> {
     let mut car = RawCar::default();
+    // Real samples are dozens of bytes; an empty one would let a few header bytes stand for a whole sample
     if data.is_empty() {
-        return Ok(car);
+        return format_err("a ghost sample has no bytes");
     }
     if version < 7 || version == 13 {
         return format_err(format!("car sample version {version} is not supported"));
@@ -288,6 +289,30 @@ mod tests {
         // A car class, fixed time step, 50 ms, version 10, no state bytes, then i32::MAX samples of 0 bytes
         let header: Vec<u8> = [0x0A02_B000u32, 1, 0, 50, 10, 0, i32::MAX as u32, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
         assert!(read_sample_data(&zlib(&header), header.len()).is_err());
+    }
+
+    #[test]
+    fn rejects_samples_sized_zero_one_by_one() {
+        // Each sample states its own size, all 0: each would be a whole default sample made from 4 header bytes
+        let mut header: Vec<u8> = [0x0A02_B000u32, 1, 0, 50, 10, 0, 1000, 0, u32::MAX].iter().flat_map(|v| v.to_le_bytes()).collect();
+        header.extend([0u8; 999 * 4]);
+        header.extend([0u8; 4]); // version 10 field
+        assert!(read_sample_data(&zlib(&header), header.len()).is_err());
+    }
+
+    #[test]
+    fn rejects_old_samples_with_no_bytes() {
+        let mut w = gbx::Writer::new();
+        w.data(&[]);
+        w.i32(1000);
+        for _ in 0..1000 {
+            w.i32(0); // every offset at the start: each sample empty
+        }
+        w.i32(0); // no state times
+        w.bool(true);
+        w.i32(100);
+        w.i32(8);
+        assert!(read_old_sample_data(&mut Reader::new(&w.bytes)).is_err());
     }
 
     #[test]

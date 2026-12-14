@@ -632,10 +632,10 @@ mod tests {
         w.i32(1); // node index
         w.u32(GHOST);
         w.u32(0x0303_F003);
-        w.data(&[]); // two empty samples
+        w.data(&[0; 120]); // two version 8 samples of 60 bytes
         w.i32(2);
         w.i32(0);
-        w.i32(0);
+        w.i32(60);
         w.i32(0); // no state times
         w.bool(true);
         w.i32(100);
