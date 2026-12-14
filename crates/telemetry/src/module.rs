@@ -4,7 +4,7 @@
 use crate::series::{gap_series, step_points};
 use egui::Color32;
 use egui_plot::{Legend, Line, LineStyle, Plot, PlotPoints, Points, VLine};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tmreplay::distance::{cumulative_distance, distance_at_time, time_at_distance};
 use tmreplay::format_race_time;
 use tmreplay::gap::{sample_at, speed_at};
@@ -63,6 +63,21 @@ fn run_key(session: &Session, run: usize) -> RunKey {
     (std::sync::Arc::as_ptr(&session.files()[r.file].bytes) as usize, r.ghost)
 }
 
+/// Fills in distance totals for the plotted runs and the focused run, which a click by distance seeks in even when it
+/// is hidden. Totals of closed runs are dropped, and an entry whose length doesn't match its run's samples (another
+/// file now sits where a closed one was) is rebuilt, since the distance lookups index totals by sample.
+fn refresh_totals(totals: &mut HashMap<RunKey, Vec<f32>>, session: &Session, runs: &[usize], focus: usize) {
+    let live: HashSet<RunKey> = (0..session.runs().len()).map(|run| run_key(session, run)).collect();
+    totals.retain(|key, _| live.contains(key));
+    for &run in runs.iter().chain([&focus]) {
+        let samples = &session.ghost(run).samples;
+        let entry = totals.entry(run_key(session, run)).or_default();
+        if entry.len() != samples.len() {
+            *entry = cumulative_distance(samples);
+        }
+    }
+}
+
 impl Module for TelemetryModule {
     fn name(&self) -> &str {
         "Telemetry Graphs"
@@ -115,9 +130,7 @@ impl Module for TelemetryModule {
         let height = ((ui.available_height() - graphs.len() as f32 * 22.0) / graphs.len() as f32).max(90.0);
         let runs: Vec<usize> = session.visible_runs().collect();
         self.cache_gaps(session, focus, &runs);
-        for &run in &runs {
-            self.totals.entry(run_key(session, run)).or_insert_with(|| cumulative_distance(&session.ghost(run).samples));
-        }
+        refresh_totals(&mut self.totals, session, &runs, focus);
 
         let by_distance = self.by_distance;
         let totals = &self.totals;
@@ -301,5 +314,36 @@ impl TelemetryModule {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        let mut session = Session::default();
+        session.load_bytes("run".into(), include_bytes!("../../tmreplay/tests/fixtures/tm2020.Ghost.Gbx").to_vec(), None);
+        session
+    }
+
+    #[test]
+    fn a_hidden_focus_still_gets_totals_to_seek_by() {
+        let mut session = session();
+        session.set_all_visible(false);
+        let focus = session.focus().unwrap();
+        let mut totals = HashMap::new();
+        refresh_totals(&mut totals, &session, &[], focus);
+        assert_eq!(totals[&run_key(&session, focus)].len(), session.ghost(focus).samples.len());
+    }
+
+    #[test]
+    fn totals_of_another_length_are_rebuilt_and_closed_runs_dropped() {
+        let session = session();
+        let focus = session.focus().unwrap();
+        let mut totals = HashMap::from([(run_key(&session, focus), vec![0.0]), ((0, 99), vec![0.0])]);
+        refresh_totals(&mut totals, &session, &[focus], focus);
+        assert_eq!(totals.len(), 1);
+        assert_eq!(totals[&run_key(&session, focus)].len(), session.ghost(focus).samples.len());
     }
 }
