@@ -1,7 +1,7 @@
 ---
 id: TMT-073
 type: bug
-status: icebox
+status: backlog
 size: S
 ---
 
