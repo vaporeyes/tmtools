@@ -6,6 +6,8 @@ use crate::inputs::{parse_input, read_tm2020_inputs};
 use crate::model::{Checkpoint, Ghost, Input, MapBlock, Replay, ReplayMap};
 use crate::samples::{read_old_sample_data, read_sample_data};
 use gbx::{format_err, read_chunks, ChunkSpan, Flow, GbxFile, Ident, Reader, Result};
+use std::collections::HashSet;
+use std::rc::Rc;
 
 const REPLAY_RECORD: u32 = 0x0309_3000;
 const CHALLENGE: u32 = 0x0304_3000;
@@ -54,10 +56,21 @@ pub fn parse_replay(bytes: &[u8]) -> Result<Replay> {
 struct ReplayBody {
     map_bytes: Option<Vec<u8>>,
     ghosts: Vec<Ghost>,
+    /// The ghost nodes already taken, so a node named again isn't copied again; the reader's node table keeps them
+    /// alive while the body is read, so their addresses stay unique
+    seen: HashSet<*const Ghost>,
+}
+
+impl ReplayBody {
+    fn push_ghost(&mut self, ghost: Rc<Ghost>) {
+        if self.seen.insert(Rc::as_ptr(&ghost)) {
+            self.ghosts.push((*ghost).clone());
+        }
+    }
 }
 
 fn read_replay_body(r: &mut Reader) -> Result<ReplayBody> {
-    let mut body = ReplayBody { map_bytes: None, ghosts: Vec::new() };
+    let mut body = ReplayBody { map_bytes: None, ghosts: Vec::new(), seen: HashSet::new() };
     read_chunks(r, |id, r| {
         match id {
             0x0309_3002 => body.map_bytes = Some(r.data()?.to_vec()),
@@ -71,7 +84,7 @@ fn read_replay_body(r: &mut Reader) -> Result<ReplayBody> {
                 let count = r.count()?;
                 for _ in 0..count {
                     if let Some(ghost) = r.node_ref(read_ghost)? {
-                        body.ghosts.push((*ghost).clone());
+                        body.push_ghost(ghost);
                     }
                 }
                 r.i32()?;
@@ -83,7 +96,7 @@ fn read_replay_body(r: &mut Reader) -> Result<ReplayBody> {
                 let count = r.count()?;
                 for _ in 0..count {
                     if let Some(ghost) = r.node_ref(read_ghost)? {
-                        body.ghosts.push((*ghost).clone());
+                        body.push_ghost(ghost);
                     }
                 }
                 r.i32()?; // always zero
@@ -694,6 +707,27 @@ mod tests {
 
         let ghost = read_ghost(GHOST, &mut Reader::new(&w.bytes)).unwrap();
         assert_eq!((ghost.vehicle.as_deref(), ghost.nickname.as_deref(), ghost.race_time_ms), (Some("StadiumCar"), Some("$f00Lou"), Some(22_573)));
+    }
+
+    /// A crafted body can name one ghost node many times; each repeat must not copy its samples again
+    #[test]
+    fn a_ghost_referenced_again_is_read_once() {
+        let mut w = Writer::new();
+        w.u32(0x0309_3014);
+        w.i32(10); // array version
+        w.i32(3);
+        w.i32(1); // node index
+        w.u32(GHOST);
+        w.u32(0x0309_2005);
+        w.i32(22_573);
+        w.u32(0xFACA_DE01);
+        w.i32(1); // the same node twice more
+        w.i32(1);
+        w.i32(0);
+        w.i32(0); // no extras
+        w.u32(0xFACA_DE01);
+        let replay = read_replay_body(&mut Reader::new(&w.bytes)).unwrap();
+        assert_eq!(replay.ghosts.len(), 1);
     }
 
     #[test]
