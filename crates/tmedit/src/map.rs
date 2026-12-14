@@ -2,7 +2,7 @@
 // ABOUTME: into the body continuing the body's lookback string table, with the UID and name kept in step in the headers.
 
 use gbx::class_ids::wrap_chunk_id;
-use gbx::{format_err, GbxFile, IdState, RawId, Reader, Result, Writer};
+use gbx::{format_err, ChunkSpan, GbxFile, IdState, RawId, Reader, Result, Writer};
 use tmreplay::{read_block_skin, read_waypoint_property, reader_at_block_chunk};
 
 use crate::tail::{drop_clips, read_tail, Tail};
@@ -345,18 +345,7 @@ impl Map {
         let trace = tmreplay::trace_body(&self.file);
         let mut body = self.file.body.clone();
         for span in trace.spans.iter().filter(|s| s.data_start < self.start) {
-            match span.id {
-                // Bronze, silver, gold, and author times, then a count
-                MEDALS => body[span.data_start..span.data_start + 16].fill(0xFF),
-                // A tip, then the same four times
-                MEDALS_WITH_TIP => {
-                    let mut r = Reader::new(&body[span.data_start..]);
-                    r.string()?;
-                    let at = span.data_start + r.pos;
-                    body[at..at + 16].fill(0xFF);
-                }
-                _ => {}
-            }
+            clear_medal_times(&mut body, span)?;
         }
         if let Some(span) = trace.spans.iter().find(|s| s.id == CHECKPOINT_LIST && s.depth == 0 && s.end <= self.start) {
             body.drain(span.start..span.end);
@@ -406,6 +395,28 @@ fn string_flag(id: &RawId) -> u32 {
     }
 }
 
+/// Unsets the four medal times in a chunk of challenge parameters, staying inside the chunk; other chunks are left as
+/// they are
+fn clear_medal_times(body: &mut [u8], span: &ChunkSpan) -> Result<()> {
+    let times = match span.id {
+        // Bronze, silver, gold, and author times, then a count
+        MEDALS => span.data_start,
+        // A tip, then the same four times
+        MEDALS_WITH_TIP => {
+            let mut r = Reader::new(&body[span.data_start..span.end]);
+            r.string()?;
+            span.data_start + r.pos
+        }
+        _ => return Ok(()),
+    };
+    // The trace keeps a chunk's end inside the body
+    if times + 16 > span.end {
+        return format_err(format!("medal chunk 0x{:08X} is too short for its times", span.id));
+    }
+    body[times..times + 16].fill(0xFF);
+    Ok(())
+}
+
 /// Header 0x03043002: a version byte, (before version 2) the map ident and name, the need-unlock flag, the four medal
 /// times, then by version a byte, the cost, the lap flag, the mode, the clones flag, and the author score
 fn clear_description_times(data: &mut [u8]) -> Result<()> {
@@ -426,7 +437,8 @@ fn clear_description_times(data: &mut [u8]) -> Result<()> {
             score += size;
         }
     }
-    data[times..times + 16].fill(0xFF);
+    let Some(medals) = data.get_mut(times..times + 16) else { return format_err("description header is too short for its medal times") };
+    medals.fill(0xFF);
     if version >= 10 && score + 4 <= data.len() {
         data[score..score + 4].fill(0);
     }
@@ -549,6 +561,34 @@ mod tests {
         assert_eq!((ident.id.as_str(), ident.author.as_str()), ("fresh", "me"));
         assert_eq!(r.string().unwrap(), "New");
         assert_eq!(r.read(3).unwrap(), [1, 2, 3]);
+    }
+
+    fn span(id: u32, data_start: usize, end: usize) -> ChunkSpan {
+        ChunkSpan { depth: 0, id, start: data_start - 4, data_start, end, skippable: true, read: true }
+    }
+
+    #[test]
+    fn short_medal_chunks_are_an_error() {
+        // Eight bytes of medals where sixteen belong
+        let mut body = vec![0u8; 4 + 8];
+        assert!(clear_medal_times(&mut body, &span(MEDALS, 4, 12)).is_err());
+
+        // A tip whose length runs past its chunk into the next one, which must be left alone
+        let mut w = gbx::Writer::new();
+        w.u32(MEDALS_WITH_TIP);
+        w.i32(10);
+        w.raw(&[b'x'; 4]);
+        let end = w.bytes.len();
+        w.raw(&[7; 32]);
+        let mut body = w.bytes;
+        assert!(clear_medal_times(&mut body, &span(MEDALS_WITH_TIP, 4, end)).is_err());
+        assert_eq!(&body[end..], &[7; 32]);
+    }
+
+    #[test]
+    fn a_description_header_cut_before_its_times_is_an_error() {
+        let mut data = vec![0x0b, 0, 0, 0, 0, 0x08, 0x52];
+        assert!(clear_description_times(&mut data).is_err());
     }
 
     #[test]
