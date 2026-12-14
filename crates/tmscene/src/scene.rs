@@ -2,7 +2,7 @@
 // ABOUTME: each with flattened geometry, a resolved material, and its instance transforms in world space.
 
 use crate::mood::{mood_for, Mood};
-use crate::placement::{plan_blocks, GridOptions};
+use crate::placement::{is_valid_map_size, plan_blocks, GridOptions};
 use crate::vehicle::VehicleModel;
 use glam::{Mat4, Vec3};
 use std::borrow::Cow;
@@ -163,6 +163,9 @@ pub fn in_tmf_frame(map: &ReplayMap) -> Cow<'_, ReplayMap> {
 pub fn build_map(store: &AssetStore, map: &ReplayMap) -> Result<Option<MapScene>, String> {
     let map = in_tmf_frame(map);
     let (Some(blocks), Some(collection_name), Some(size)) = (&map.blocks, map.collection.as_deref(), map.size) else { return Ok(None) };
+    if !is_valid_map_size(size) {
+        return Ok(None);
+    }
     let err = |e: tmassets::AssetError| e.to_string();
     let collection = store.collection(collection_name).map_err(err)?.ok_or_else(|| format!("The {collection_name} environment isn't in the asset export"))?;
     let infos = store.block_infos(collection_name).map_err(err)?;
@@ -230,6 +233,14 @@ mod tests {
         assert_eq!(fitted.blocks.as_ref().unwrap().iter().map(|b| b.y).collect::<Vec<_>>(), [1, 11]);
         assert!(matches!(in_tmf_frame(&map("Stadium", [32, 32, 32], &[1])), Cow::Borrowed(_)));
         assert!(matches!(in_tmf_frame(&map("Canyon", [36, 40, 36], &[9])), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn refuses_a_map_size_outside_the_block_grid() {
+        let store = AssetStore::fetched();
+        for size in [[100_000, 32, 100_000], [100_000, 40, 100_000], [32, 256, 32], [-1, 32, 32]] {
+            assert!(matches!(build_map(&store, &map("Stadium", size, &[1])), Ok(None)), "size {size:?}");
+        }
     }
 
     #[test]
