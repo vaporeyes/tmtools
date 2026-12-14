@@ -13,5 +13,6 @@ tmscene's base_zone_blocks loops over size[0] x size[2] straight from the map fi
 
 ## Acceptance Criteria
 
-- [ ] build_map and plan_blocks refuse a size outside 0..=255 on any axis
-- [ ] A test with a huge size returns at once
+- [x] build_map and plan_blocks refuse a size outside 0..=255 on any axis
+- [x] A test with a huge size returns at once
+- [x] Task: size guard in tmscene build_map and plan_blocks (branch tmt-066-map-size-limit)
