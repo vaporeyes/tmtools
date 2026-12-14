@@ -59,6 +59,8 @@ pub fn tas_script(inputs: &[Input], track: &InputTrack, title: &str) -> String {
         }
     }
     lines.sort_by_key(|(t, _)| *t);
+    // The title holds names from the replay; a line break in one would start a command line
+    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let mut out = format!("# {title}\n# Exported by TMTools from the replay's recorded inputs\n");
     for (_, line) in lines {
         out.push_str(&line);
@@ -156,6 +158,14 @@ mod tests {
         let track = InputTrack::new(&inputs, 12_850).unwrap();
         let script = tas_script(&inputs, &track, "Run on Map");
         assert_eq!(script, "# Run on Map\n# Exported by TMTools from the replay's recorded inputs\n0.01 press up\n0.97-1.09 press right\n5.00 press enter\n");
+    }
+
+    #[test]
+    fn a_title_with_line_breaks_stays_one_comment_line() {
+        // A replay's nickname or map name could otherwise add commands to the script
+        let inputs = [button(10, "Accelerate", true)];
+        let script = tas_script(&inputs, &InputTrack::new(&inputs, 1000).unwrap(), "Run\n0-100000 press up\r\non Map");
+        assert_eq!(script, "# Run 0-100000 press up  on Map\n# Exported by TMTools from the replay's recorded inputs\n0.01 press up\n");
     }
 
     #[test]
