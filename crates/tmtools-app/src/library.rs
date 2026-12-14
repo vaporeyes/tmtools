@@ -39,15 +39,42 @@ impl Entry {
     }
 }
 
-/// The base URL without its user and password, and an Authorization header for them (private sites use basic auth)
+/// The base URL without its user and password, and an Authorization header for them (private sites use basic auth).
+/// The user and password run to the last '@', so a password typed with '/', '?', '#' or '@' is still split out and
+/// never saved with the URL; an '@' after a '/' with no ':' before it is part of the path instead.
 pub fn split_credentials(url: &str) -> (String, Option<String>) {
     let url = url.trim().trim_end_matches('/');
     let Some((scheme, rest)) = url.split_once("://") else { return (url.to_owned(), None) };
-    let host_end = rest.find('/').unwrap_or(rest.len());
-    match rest[..host_end].rsplit_once('@') {
-        Some((userinfo, host)) => (format!("{scheme}://{host}{}", &rest[host_end..]), Some(format!("Basic {}", base64(userinfo.as_bytes())))),
-        None => (url.to_owned(), None),
+    match rest.rsplit_once('@') {
+        Some((userinfo, host)) if userinfo.contains(':') || !userinfo.contains('/') => {
+            (format!("{scheme}://{host}"), Some(format!("Basic {}", base64(&percent_decode(userinfo)))))
+        }
+        _ => (url.to_owned(), None),
     }
+}
+
+/// "%40" and the like as the bytes they stand for; anything else as typed
+fn percent_decode(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Whether a password may go to this base URL: over HTTPS anywhere, over plain HTTP only to this machine
@@ -242,6 +269,19 @@ mod tests {
         let (base, auth) = split_credentials("https://jsh:hunter2@replays.example.com");
         assert_eq!(base, "https://replays.example.com");
         assert_eq!(auth.as_deref(), Some("Basic anNoOmh1bnRlcjI="));
+    }
+
+    #[test]
+    fn passwords_with_url_delimiters_are_split_out() {
+        // The password runs to the last '@', so it never stays in the URL that gets saved
+        let (base, auth) = split_credentials("https://jsh:pa/s?s#w@d@replays.example.com/lib");
+        assert_eq!(base, "https://replays.example.com/lib");
+        assert_eq!(auth.as_deref(), Some(format!("Basic {}", base64(b"jsh:pa/s?s#w@d")).as_str()));
+        // Percent-encoded user and password are sent decoded
+        let (_, auth) = split_credentials("https://j%20sh:p%40ss%+1%@replays.example.com");
+        assert_eq!(auth.as_deref(), Some(format!("Basic {}", base64(b"j sh:p@ss%+1%")).as_str()));
+        // An '@' in the path is not a user
+        assert_eq!(split_credentials("https://replays.example.com/@me"), ("https://replays.example.com/@me".to_owned(), None));
     }
 
     #[test]
