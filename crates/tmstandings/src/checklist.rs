@@ -37,7 +37,7 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(done)); } catch
 function update() {
   let n = 0;
   rows.forEach(r => {
-    const on = !!done[r.dataset.uid];
+    const on = !!done[r.dataset.key];
     r.querySelector("input").checked = on;
     r.classList.toggle("done", on);
     if (on) n++;
@@ -46,7 +46,7 @@ function update() {
 }
 rows.forEach(r => {
   r.querySelector("input").addEventListener("change", e => {
-    if (e.target.checked) done[r.dataset.uid] = true; else delete done[r.dataset.uid];
+    if (e.target.checked) done[r.dataset.key] = true; else delete done[r.dataset.key];
     save();
     update();
   });
@@ -68,10 +68,16 @@ rows.forEach(r => {
 update();
 "#;
 
-/// The rows worth uploading: on TMX, placing at or above `max_place`, best places (then biggest margins) first
+/// The place a row is listed at: the place it ties when it ties a ranked time, else the place it would take
+fn listed_place(r: &Row) -> Option<usize> {
+    r.tied_place.or(r.place)
+}
+
+/// The rows worth uploading: on TMX, placing (or tying) at or above `max_place`, best places (then biggest margins)
+/// first
 pub fn worth_uploading(rows: &[Row], max_place: usize) -> Vec<&Row> {
-    let mut picked: Vec<&Row> = rows.iter().filter(|r| r.tmx_id.is_some() && r.place.is_some_and(|p| p <= max_place)).collect();
-    picked.sort_by_key(|r| (r.place, r.gap_ms));
+    let mut picked: Vec<&Row> = rows.iter().filter(|r| r.tmx_id.is_some() && listed_place(r).is_some_and(|p| p <= max_place)).collect();
+    picked.sort_by_key(|r| (listed_place(r), r.gap_ms));
     picked
 }
 
@@ -94,15 +100,19 @@ pub fn checklist(rows: &[Row], max_place: usize) -> String {
         let id = r.tmx_id.unwrap_or_default();
         let place = r.place.map(|p| place_cell(p, r.tied_place)).unwrap_or_default();
         let gap = r.gap_ms.map(|g| format!("{}{}", if g > 0 { "+" } else { "" }, format_race_time(g.into()))).unwrap_or_default();
-        let flag = match r.gap_ms {
+        let mut flag = match r.gap_ms {
             Some(g) if g <= SHORTCUT_GAP_MS => {
                 format!("<br><span class=\"flag\">{} under the record: check for a shortcut</span>", format_race_time((-g).into()))
             }
             _ => String::new(),
         };
+        // A tie is most often this very run, uploaded before
+        if r.tied_place.is_some() {
+            flag += "<br><span class=\"flag\">Ties a time on TMX: probably uploaded already</span>";
+        }
         let _ = writeln!(
             html,
-            "<tr data-uid=\"{uid}\"><td><input type=\"checkbox\" aria-label=\"Uploaded\"></td><td class=\"num\">{place}</td>\
+            "<tr data-key=\"{uid}:{time_ms}\"><td><input type=\"checkbox\" aria-label=\"Uploaded\"></td><td class=\"num\">{place}</td>\
              <td>{map}{flag}</td><td class=\"num\">{time}</td><td class=\"num\">{gap}</td>\
              <td><a href=\"https://tmnf.exchange/replayupload/{id}\" target=\"_blank\" rel=\"noopener\">Upload</a> \
              <a href=\"https://tmnf.exchange/trackshow/{id}\" target=\"_blank\" rel=\"noopener\">{id}</a></td>\
@@ -110,6 +120,7 @@ pub fn checklist(rows: &[Row], max_place: usize) -> String {
             uid = escape(&r.uid),
             map = escape(&r.map),
             time = format_race_time(r.time_ms.into()),
+            time_ms = r.time_ms,
             path = escape(&r.path),
         );
     }
@@ -168,11 +179,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tie_counts_at_its_tied_place_and_is_flagged() {
+        // Tying place 50 makes the place 51, which still belongs on a top-50 list
+        let mut tied = row("a", Some(1), Some(51), Some(900));
+        tied.tied_place = Some(50);
+        assert_eq!(worth_uploading(std::slice::from_ref(&tied), 50).len(), 1);
+        assert!(checklist(&[tied], 50).contains("Ties a time on TMX: probably uploaded already"));
+        assert!(!checklist(&[row("b", Some(2), Some(3), Some(100))], 50).contains("Ties a time"));
+    }
+
+    #[test]
+    fn ticks_are_remembered_per_map_and_time() {
+        let html = checklist(&[row("a", Some(1), Some(3), Some(120))], 50);
+        assert!(html.contains("data-key=\"a:12000\""));
+        assert!(html.contains("r.dataset.key"));
+        assert!(!html.contains("dataset.uid"));
+    }
+
+    #[test]
     fn each_row_links_its_upload_page_and_replay() {
         let html = checklist(&[row("a", Some(5513847), Some(3), Some(120))], 50);
         assert!(html.contains("href=\"https://tmnf.exchange/replayupload/5513847\""));
         assert!(html.contains("<code>/replays/a.Replay.Gbx</code>"));
-        assert!(html.contains("data-uid=\"a\""));
         assert!(html.contains("+0:00.12"));
         assert!(html.contains("1 replays whose time would place in the top 50"));
     }

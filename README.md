@@ -500,9 +500,12 @@ walks through uploading by hand the times worth it, those that would place
 in the top `--max-place` (default 50), best places first. Each row has the
 track's upload link, the replay's path with a Copy button (on macOS,
 Cmd+Shift+G in Finder with a copied path selects the file), and a box to tick
-once uploaded; the page remembers ticks per map, so a regenerated page keeps
-them as long as it is written to the same file. Times a second or more under
-the TMX record are flagged to check for a shortcut first.
+once uploaded; the page remembers ticks per map and time, so a regenerated
+page keeps them as long as it is written to the same file, and a better time
+set later shows up unticked. Times a second or more under the TMX record are
+flagged to check for a shortcut first, and times that tie one on TMX, most
+often the same run uploaded before, are listed at the place they tie and
+flagged.
 
 ```bash
 cargo run --release -p tmstandings -- <replay folder> --checklist upload.html
