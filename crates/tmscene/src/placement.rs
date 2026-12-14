@@ -49,7 +49,19 @@ struct Candidate {
     source: Option<usize>,
 }
 
+/// Block coordinates are u8, so no real map is larger than this on any axis
+pub const MAX_MAP_SIZE: i32 = 255;
+
+/// Whether a map size fits the block grid; a crafted size outside it would make per-cell work run away
+pub fn is_valid_map_size(size: [i32; 3]) -> bool {
+    size.iter().all(|s| (0..=MAX_MAP_SIZE).contains(s))
+}
+
+/// An empty plan for a size outside the block grid
 pub fn plan_blocks(size: [i32; 3], blocks: &[MapBlock], block_infos: &[BlockInfo], grid: GridOptions) -> BlockPlan {
+    if !is_valid_map_size(size) {
+        return BlockPlan::default();
+    }
     let infos: HashMap<&str, &BlockInfo> = block_infos.iter().map(|i| (i.name.as_str(), i)).collect();
 
     let covered = covered_terrain(blocks, &infos);
@@ -373,6 +385,15 @@ mod tests {
 
     fn group<'a>(plan: &'a BlockPlan, name: &str) -> &'a VariantGroup {
         plan.groups.iter().find(|g| g.name == name).unwrap_or_else(|| panic!("no group {name}"))
+    }
+
+    #[test]
+    fn refuses_a_map_size_outside_the_block_grid() {
+        for size in [[100_000, 8, 100_000], [256, 8, 4], [4, 256, 4], [4, 8, 256], [-1, 8, 4], [4, 8, -1]] {
+            let plan = plan_blocks(size, &[block("Road", 1, 3, 2)], &[road(), grass()], GRID);
+            assert_eq!(plan, BlockPlan::default(), "size {size:?}");
+        }
+        assert!(!plan_blocks([255, 8, 255], &[], &[grass()], GRID).groups.is_empty());
     }
 
     #[test]
