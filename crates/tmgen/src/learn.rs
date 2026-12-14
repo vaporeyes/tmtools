@@ -13,6 +13,8 @@ const LEVEL: f32 = 8.0;
 const STEP: f32 = 2.0;
 /// Slack on top of the distance the car's speed allows between samples before a step counts as a respawn
 const TELEPORT_SLACK: f32 = 3.0;
+/// Longer than the Stadium map's diagonal (32 by 32 cells, 32 levels): no drive between two samples is this long
+const MAX_SEGMENT: f32 = 1500.0;
 
 /// Which way the car was going when it entered a block, in the block's unrotated frame: 0 is +Z (the block's
 /// north), then 1, 2, 3 as directions turn. Spawn is the start block, where the car begins inside.
@@ -138,7 +140,7 @@ fn visited(samples: &[Sample], at: &HashMap<Cell, usize>) -> Vec<(usize, [f32; 2
         let d = [b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z];
         let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let seconds = (b.time_ms - a.time_ms).max(0) as f32 / 1000.0;
-        if length > a.speed_kmh.max(b.speed_kmh) / 3.6 * seconds * 1.5 + TELEPORT_SLACK {
+        if length.is_nan() || length > MAX_SEGMENT || length > a.speed_kmh.max(b.speed_kmh) / 3.6 * seconds * 1.5 + TELEPORT_SLACK {
             break;
         }
         let steps = (length / STEP).ceil().max(1.0) as usize;
@@ -184,6 +186,13 @@ mod tests {
         let (link, count) = links.iter().next().unwrap();
         assert_eq!((link.next.clone(), link.offset, link.turn, *count), (road.clone(), [0, 0, 1], 0, 1));
         assert!(model.links[&road].keys().any(|l| l.next.name == "Finish"));
+    }
+
+    #[test]
+    fn a_segment_longer_than_the_map_ends_the_path() {
+        // A crafted speed lets a jump of 1e13 units pass the teleport check; walking it would never finish
+        let sample = |time_ms, x| Sample { time_ms, position: Vec3 { x, y: 9.5, z: 16.0 }, speed_kmh: 1e15, ..Default::default() };
+        assert!(visited(&[sample(0, 0.0), sample(100, 1e13)], &HashMap::new()).is_empty());
     }
 
     #[test]
