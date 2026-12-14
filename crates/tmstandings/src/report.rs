@@ -19,6 +19,8 @@ pub struct Row {
     pub gap_ms: Option<i32>,
     /// Why there is no standing, such as "not on TMX"
     pub note: Option<String>,
+    /// The replay file the time comes from
+    pub path: String,
 }
 
 pub fn table(rows: &[Row]) -> String {
@@ -54,7 +56,7 @@ pub fn table(rows: &[Row]) -> String {
 }
 
 pub fn csv(rows: &[Row]) -> String {
-    let mut out = String::from("map,uid,tmx_id,player,time_ms,place,tied_place,record_ms,gap_ms,checkpoints_ms,note\n");
+    let mut out = String::from("map,uid,tmx_id,player,time_ms,place,tied_place,record_ms,gap_ms,checkpoints_ms,note,path\n");
     for r in rows {
         let fields = [
             r.map.clone(),
@@ -68,6 +70,7 @@ pub fn csv(rows: &[Row]) -> String {
             r.gap_ms.map(|v| v.to_string()).unwrap_or_default(),
             r.checkpoints_ms.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(";"),
             r.note.clone().unwrap_or_default(),
+            r.path.clone(),
         ];
         out += &fields.iter().map(|f| csv_field(f)).collect::<Vec<_>>().join(",");
         out.push('\n');
@@ -79,7 +82,7 @@ pub fn json(rows: &[Row]) -> String {
     serde_json::to_string_pretty(rows).expect("rows always serialize") + "\n"
 }
 
-fn place_cell(place: usize, tied_place: Option<usize>) -> String {
+pub(crate) fn place_cell(place: usize, tied_place: Option<usize>) -> String {
     match tied_place {
         Some(tied) => format!("{place} (ties {tied})"),
         None => place.to_string(),
@@ -111,13 +114,14 @@ mod tests {
             record_ms: Some(11_650),
             gap_ms: Some(20),
             note: None,
+            path: "/r/a.Replay.Gbx".into(),
         }
     }
 
     #[test]
     fn csv_quotes_fields_that_need_it() {
         let text = csv(&[row()]);
-        assert_eq!(text.lines().nth(1), Some("\"Very Short, \"\"Kuk\"\"\",u,42,p,11670,4,,11650,20,5000;11670,"));
+        assert_eq!(text.lines().nth(1), Some("\"Very Short, \"\"Kuk\"\"\",u,42,p,11670,4,,11650,20,5000;11670,,/r/a.Replay.Gbx"));
     }
 
     #[test]

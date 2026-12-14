@@ -494,6 +494,20 @@ track that still fails is marked "not checked" and the run goes on; after 3
 failures in a row the tool stops asking TMX, and the tracks left show why.
 A rerun picks up where it stopped.
 
+TMNF-X has no upload API: replays go through its upload form, one page per
+track, while logged in. `--checklist FILE` also writes an HTML page that
+walks through uploading by hand the times worth it, those that would place
+in the top `--max-place` (default 50), best places first. Each row has the
+track's upload link, the replay's path with a Copy button (on macOS,
+Cmd+Shift+G in Finder with a copied path selects the file), and a box to tick
+once uploaded; the page remembers ticks per map, so a regenerated page keeps
+them as long as it is written to the same file. Times a second or more under
+the TMX record are flagged to check for a shortcut first.
+
+```bash
+cargo run --release -p tmstandings -- <replay folder> --checklist upload.html
+```
+
 ## Testing
 
 `cargo test --workspace` covers the Gbx reader, LZO decoder, chunk loop,

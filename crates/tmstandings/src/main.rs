@@ -18,6 +18,8 @@ const USAGE: &str = "tmstandings: where your best local times would place on TMN
   --csv              write CSV instead of a table
   --json             write JSON instead of a table
   --max-age-hours N  refetch cached leaderboards older than this (default: 168, a week)
+  --checklist FILE   also write an HTML page for uploading, by hand, the times worth uploading
+  --max-place N      the checklist keeps times that would place this high or better (default: 50)
 
 TMX answers are cached in the user cache folder (tmtools/tmx), and requests go one at a time.";
 
@@ -37,6 +39,7 @@ fn main() {
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let (mut dir, mut format, mut max_age_hours) = (None::<PathBuf>, Format::Table, 168u64);
+    let (mut checklist, mut max_place) = (None::<PathBuf>, 50usize);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--csv" => format = Format::Csv,
@@ -44,6 +47,11 @@ fn run() -> Result<(), String> {
             "--max-age-hours" => {
                 let v = args.next().ok_or("--max-age-hours needs a value")?;
                 max_age_hours = v.parse().map_err(|_| format!("{v} isn't a whole number of hours"))?;
+            }
+            "--checklist" => checklist = Some(args.next().ok_or("--checklist needs a file")?.into()),
+            "--max-place" => {
+                let v = args.next().ok_or("--max-place needs a value")?;
+                max_place = v.parse().ok().filter(|&n| n > 0).ok_or(format!("{v} isn't a place"))?;
             }
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -70,6 +78,12 @@ fn run() -> Result<(), String> {
         Format::Json => report::json(&rows),
     };
     print!("{text}");
+    if let Some(file) = checklist {
+        let picked = tmstandings::checklist::worth_uploading(&rows, max_place).len();
+        std::fs::write(&file, tmstandings::checklist::checklist(&rows, max_place))
+            .map_err(|e| format!("couldn't write {}: {e}", file.display()))?;
+        eprintln!("wrote a checklist of {picked} uploads to {}", file.display());
+    }
     Ok(())
 }
 
@@ -123,6 +137,7 @@ fn standings(bests: &[LocalBest], cache: &Cache, max_age: u64) -> Vec<Row> {
                 record_ms: None,
                 gap_ms: None,
                 note: None,
+                path: best.path.display().to_string(),
             };
             let id = match ids.get(best.uid.as_str()) {
                 Some(Some(id)) => *id,
