@@ -1,7 +1,7 @@
 ---
 id: TMT-066
 type: bug
-status: started
+status: done
 size: S
 ---
 
