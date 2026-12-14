@@ -53,12 +53,35 @@ struct ReplayRow {
     position: Option<u32>,
 }
 
-/// UID to TMX id from a tracks search; when a UID was uploaded more than once, the first upload wins
-pub fn parse_tracks(text: &str) -> Result<HashMap<String, u64>, String> {
+/// UID to TMX id from a tracks search, and whether more results follow; when a UID was uploaded more than once, the
+/// first upload wins
+pub fn parse_tracks(text: &str) -> Result<(HashMap<String, u64>, bool), String> {
     let page: Page<TrackRow> = serde_json::from_str(text).map_err(|e| format!("TMX's track list isn't readable: {e}"))?;
     let mut ids = HashMap::new();
     for row in page.results {
         ids.entry(row.uid).and_modify(|id: &mut u64| *id = (*id).min(row.track_id)).or_insert(row.track_id);
+    }
+    Ok((ids, page.more))
+}
+
+/// TMX ids for `batch`, asking with `fetch` again for the UIDs a full page cut off (a UID uploaded more than once
+/// takes more than one row), so a UID missing from the result really isn't on TMX
+fn track_ids_by(batch: &[&str], mut fetch: impl FnMut(&[&str]) -> Result<String, String>) -> Result<HashMap<String, u64>, String> {
+    let mut ids: HashMap<String, u64> = HashMap::new();
+    let mut wanted = batch.to_vec();
+    while !wanted.is_empty() {
+        let (found, more) = parse_tracks(&fetch(&wanted)?)?;
+        let asked = wanted.len();
+        wanted.retain(|uid| !found.contains_key(*uid));
+        for (uid, id) in found {
+            ids.entry(uid).and_modify(|old| *old = (*old).min(id)).or_insert(id);
+        }
+        if !more {
+            break;
+        }
+        if wanted.len() == asked {
+            return Err("TMX's track list is cut off before the tracks asked for".to_owned());
+        }
     }
     Ok(ids)
 }
@@ -185,8 +208,10 @@ impl Client {
     /// TMX ids for one batch of UIDs in a single request; a UID missing from the result isn't on TMX.
     /// Use `lookup_in_batches` for more UIDs than one request should carry.
     pub fn track_ids(&mut self, batch: &[&str]) -> Result<HashMap<String, u64>, String> {
-        let query = [("uid", batch.join(",")), ("fields", "TrackId,UId".to_owned()), ("count", batch.len().to_string())];
-        parse_tracks(&self.get("tracks", &query)?)
+        track_ids_by(batch, |uids| {
+            let query = [("uid", uids.join(",")), ("fields", "TrackId,UId".to_owned()), ("count", uids.len().to_string())];
+            self.get("tracks", &query)
+        })
     }
 
     /// A track's leaderboard, sorted by time, paged only until it passes `time_ms`; true when it is complete
@@ -217,9 +242,34 @@ mod tests {
     #[test]
     fn reads_track_ids_keeping_the_first_upload() {
         let text = r#"{"More":false,"Results":[{"TrackId":13778911,"UId":"sSomn3s_FWD2HFvr1jM2sbBrjB9"},{"TrackId":200,"UId":"dup"},{"TrackId":100,"UId":"dup"}]}"#;
-        let ids = parse_tracks(text).unwrap();
+        let (ids, more) = parse_tracks(text).unwrap();
+        assert!(!more);
         assert_eq!(ids["sSomn3s_FWD2HFvr1jM2sbBrjB9"], 13778911);
         assert_eq!(ids["dup"], 100);
+    }
+
+    #[test]
+    fn asks_again_for_uids_a_full_page_cut_off() {
+        // "dup" was uploaded twice, so the first answer fills its page before "c" and sets More
+        let mut asked: Vec<String> = Vec::new();
+        let ids = track_ids_by(&["a", "dup", "c"], |uids| {
+            asked.push(uids.join(","));
+            Ok(if uids.len() == 3 {
+                r#"{"More":true,"Results":[{"TrackId":1,"UId":"a"},{"TrackId":3,"UId":"dup"},{"TrackId":2,"UId":"dup"}]}"#
+            } else {
+                r#"{"More":false,"Results":[{"TrackId":4,"UId":"c"}]}"#
+            }
+            .to_owned())
+        })
+        .unwrap();
+        assert_eq!(asked, ["a,dup,c", "c"]);
+        assert_eq!((ids["a"], ids["dup"], ids["c"]), (1, 2, 4));
+    }
+
+    #[test]
+    fn a_full_page_with_none_of_the_missing_uids_is_an_error() {
+        let page = r#"{"More":true,"Results":[{"TrackId":1,"UId":"a"}]}"#;
+        assert!(track_ids_by(&["a", "b"], |_| Ok(page.to_owned())).is_err());
     }
 
     #[test]
