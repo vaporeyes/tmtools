@@ -563,6 +563,47 @@ TMTOOLS_SCREENSHOT=docs/screenshots/replay-viewer.png TMTOOLS_SCREENSHOT_DELAY_M
 The images in `docs/screenshots` were taken this way and resized with
 `sips -Z 1600`.
 
+## Wiki
+
+The project wiki is served by bacon-wiki (a separate local project) from
+this repo. Each page
+is a file in `wiki/`: a short intro that can be edited in the browser, followed
+by markdown pulled live from the repo. The pages are:
+
+- `wiki/tmtools.md` - this README.
+- `wiki/docs.md` - every markdown file under `docs/`.
+- `wiki/specs.md` - every markdown file under `specs/`.
+
+A page lists what it shows in its front matter. An entry ending in `/` takes
+every `.md` file under that folder, so new docs and specs appear without a new
+page:
+
+```markdown
+---
+title: Specs
+embeds:
+  - specs/
+---
+Intro text, edited in the browser.
+```
+
+Run the wiki from a bacon-wiki checkout. It keeps its own bare clone and
+serves `main` at http://127.0.0.1:4568:
+
+```bash
+uv run bacon-wiki serve --clone ~/wiki-clones/tmtools \
+  --remote https://github.com/vaporeyes/tmtools.git
+```
+
+Reading needs nothing. Saving an intro or creating a page needs an
+`X-Forwarded-Email` header (normally set by a login proxy) and commits
+straight to `main` as that person. Change `embeds` with a normal commit.
+To check that every embed resolves before pushing:
+
+```bash
+uv run --directory <bacon-wiki checkout> bacon-wiki check --repo . --worktree
+```
+
 ## Known limitations
 
 - Binary Gbx files from TrackMania Forever, TrackMania 2 (ManiaPlanet), and
